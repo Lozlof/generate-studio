@@ -4,6 +4,7 @@ export type Resolution = typeof resolutions[number];
 export const limits = {
   minSeconds: 4,
   maxSeconds: 15,
+  minSourceFps: 16,
   maxReferences: 8,
   sourceBytes: 100 * 1024 * 1024,
   referenceBytes: 10 * 1024 * 1024,

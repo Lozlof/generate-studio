@@ -59,8 +59,14 @@ export async function inspectVideo(path: string, source: boolean): Promise<Video
     if (!Number.isFinite(seconds) || seconds <= 0 || !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
       throw new InputError('The MP4 has invalid duration or dimensions.');
     }
-    if (source && (seconds < limits.minSeconds || seconds > limits.maxSeconds)) {
-      throw new InputError('Choose a clip from 4 to 15 seconds. Trim longer clips before uploading.');
+    if (source) {
+      if (seconds < limits.minSeconds || seconds > limits.maxSeconds) {
+        throw new InputError('Choose a clip from 4 to 15 seconds. Trim longer clips before uploading.');
+      }
+      const { averagePacketRate: fps } = await video.computePacketStats();
+      if (!Number.isFinite(fps) || fps < limits.minSourceFps) {
+        throw new InputError('Genjutsu Light requires at least ' + limits.minSourceFps + ' FPS. Export the source at 24 or 30 FPS.');
+      }
     }
     return { seconds, width, height };
   } catch (error) {

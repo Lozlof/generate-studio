@@ -15,7 +15,7 @@ Enter credentials in the local environment. Keep .env, other secret files, and t
 
 ## Recast a video
 
-1. Choose a prepared H.264 MP4 with AAC audio or no audio. The clip must be 4–15 seconds and at most 100 MiB. Trim longer clips in your editor before selecting them.
+1. Choose a prepared H.264 MP4 with AAC audio or no audio. The clip must be 4–15 seconds, at least 16 FPS, and at most 100 MiB. Trim longer clips in your editor before selecting them.
 2. Add one to eight JPEG, PNG, or WebP reference images at up to 10 MiB each. References are attached to a single run.
 3. Edit the prompt to identify what should change, or leave it blank. Choose 480p, 720p, or 1080p.
 4. Review the approximate cost and select Generate video. This sends the source and references to Higgsfield and can spend your API balance.

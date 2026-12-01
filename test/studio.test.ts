@@ -69,6 +69,9 @@ test('validates media and origin before creating a job and ignores missing crede
   assert.equal((await app.inject({ method: 'PUT', url, ...valid, headers: { ...valid.headers, origin: 'https://outside.example' } })).statusCode, 403);
   assert.equal((await app.inject({ method: 'GET', url: '/api/jobs', headers: { host: 'outside.example' } })).statusCode, 403);
   assert.equal((await app.inject({ method: 'PUT', url, ...await payload('short.mp4') })).statusCode, 400);
+  const lowFps = await app.inject({ method: 'PUT', url, ...await payload('low-fps.mp4') });
+  assert.equal(lowFps.statusCode, 400);
+  assert.match(lowFps.json().error, /at least 16 FPS/);
   assert.equal((await app.inject({
     method: 'PUT', url, ...await payload('vertical.mp4', new Blob(['not an image'], { type: 'image/png' })),
   })).statusCode, 400);

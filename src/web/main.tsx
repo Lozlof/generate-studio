@@ -263,7 +263,7 @@ function Studio() {
                         onError={() => { setSourceInfo(undefined); setSourceIssue('Could not preview this clip. Export it as an H.264 MP4.'); }} />
                     : <Placeholder kind="source" action={!watchingJob && <button type="button" className="button" disabled={sending}
                         onClick={() => sourceInput.current?.click()}>Choose video</button>}>
-                        {watchingJob ? 'Loading source…' : 'MP4 · 4–15 seconds'}
+                        {watchingJob ? 'Loading source…' : 'MP4 · 4–15 seconds · ' + limits.minSourceFps + '+ FPS'}
                       </Placeholder>}
                 <input hidden type="file" aria-label="Source video file" ref={sourceInput} accept="video/mp4,.mp4" onChange={chooseSource} />
               </VideoCard>
