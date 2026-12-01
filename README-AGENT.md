@@ -1,0 +1,41 @@
+# Generate Studio
+
+Generate Studio is a private local browser app for replacing a character, object, or garment in a prepared clip with Higgsfield Genjutsu Light Object Swap.
+
+## Setup
+
+Use Node.js 24 LTS (24.15 or newer in the 24.x line) or Node.js 26 LTS (26.14 or newer in the 26.x line) with npm. The app uses the SQLite module bundled with Node. Use a current browser with H.264 playback support.
+
+1. Run npm ci in the project directory.
+2. Create an API credential in the [Higgsfield console](https://open.higgsfield.ai/api-keys). Create a local .env file with HF_KEY set to the complete copied credential. Omit the Authorization header's Key prefix from the value. You can also set HF_KEY in the server process environment. The app starts with history available when a key is missing.
+3. Run npm run build followed by npm start. Open [the local studio](http://127.0.0.1:3000).
+4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). The dev and production servers use the same API port and data directory.
+
+Enter credentials in the local environment. Keep .env, other secret files, and the data directory out of Git. The browser receives only a flag indicating whether a credential is configured.
+
+## Recast a video
+
+1. Choose a prepared H.264 MP4 with AAC audio or no audio. The clip must be 4–15 seconds and at most 100 MiB. Trim longer clips in your editor before selecting them.
+2. Add one to eight JPEG, PNG, or WebP reference images at up to 10 MiB each. References are attached to a single run.
+3. Edit the prompt to identify what should change, or leave it blank. Choose 480p, 720p, or 1080p.
+4. Review the approximate cost and select Generate video. This sends the source and references to Higgsfield and can spend your API balance.
+5. Preview the saved output or use Download. Pick an older run from Job history to see its source, references, prompt, and result.
+
+The studio displays the source and result at their measured display ratios. It uploads the source unchanged and saves the provider's output bytes unchanged, including the audio returned by Higgsfield. The estimate uses the source length rounded up to a whole second and public output rates of $0.0739, $0.1471, and $0.2936 per second at 480p, 720p, and 1080p respectively. Check the Higgsfield console for the actual charge. [Object Swap model and rates](https://open.higgsfield.ai/models/higgsfield/genjutsu-light/object-swap/v1.0/playground)
+
+## Recovery and storage
+
+The server listens on loopback. It keeps SQLite job history in data/studio.sqlite and the original files and saved outputs under data/jobs. Back up that directory with the server stopped to retain history and media together. It can grow as results accumulate.
+
+- Closing the browser leaves the worker running. Restarting the server restores pending work and uses saved Higgsfield request IDs to check accepted jobs.
+- If polling or saving pauses, check the displayed issue and select Resume. Resume checks the existing request. Higgsfield may expire unsaved output URLs, so keep the server running until the download has been saved. [Higgsfield retention](https://docs.higgsfield.ai/docs/concepts/billing-and-retention.md)
+- If the studio shows Submission unconfirmed, check the Higgsfield Requests page before starting another paid run.
+- If the server reports a credential error, confirm that the key belongs to the account with model access and API balance, then restart the server. If port 3000 is in use, stop the other process occupying it.
+
+## Maintainer notes
+
+The React and Vite client uses the local Fastify API. The server streams multipart media to a staging directory and validates it with Mediabunny and image-size. SQLite holds jobs and their recovery state. The background worker submits one job at a time and atomically places verified downloads into that job's directory.
+
+The server uses Higgsfield's shared REST authentication scheme, Authorization: Key, because the platform quickstart and shared auth docs agree. The Object Swap model page also gives a conflicting Bearer example. Obtain signed media upload URLs with POST /files/generate-upload-url, send each file with PUT and the returned headers, then POST video_url, image_urls, prompt, and resolution to /higgsfield/genjutsu-light/object-swap/v1.0. The local job UUID doubles as the Idempotency-Key. Retry an ambiguous submission with the saved body and key for up to 15 minutes. After receiving request_id, use the status endpoint until a terminal response and download video.url on success. Keep all authenticated calls server-side. [REST quickstart](https://open.higgsfield.ai/quick-start), [Authentication](https://docs.higgsfield.ai/docs/authentication.md), [Model reference](https://open.higgsfield.ai/models/higgsfield/genjutsu-light/object-swap/v1.0/api-reference), [Idempotent requests](https://docs.higgsfield.ai/docs/concepts/idempotency.md)
+
+Run npm run typecheck, npm test, npm run build, and npm run test:browser. The browser test uses installed Google Chrome and the built site. Tests use generated geometric fixture media and a fake upstream. Real account access, billing, and recast quality require a separately approved live check.
