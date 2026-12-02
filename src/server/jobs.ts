@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { activeStatuses } from '../shared/recast.ts';
 import type { JobDetail, JobStatus, JobSummary, VideoInfo } from '../shared/recast.ts';
 import type { GenerationInput } from './higgsfield.ts';
+import { activeImageStatuses } from '../shared/images.ts';
+import type { ImageDimensions, ImageJobStatus, ImageJobSummary } from '../shared/images.ts';
 
 export type StoredAsset = { name: string; file: string; contentType: string };
 
@@ -20,6 +22,14 @@ export type Job = Omit<JobSummary, 'sourceName'> & {
   expiresAt?: string;
 };
 
+export type ImageJob = ImageJobSummary & {
+  references: StoredAsset[];
+  output?: StoredAsset & { info: ImageDimensions };
+  issue?: string;
+  requestId?: string;
+  pollingUrl?: string;
+};
+
 export const jobIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const outputFile = 'result.mp4';
 export const outputPart = 'result.part';
@@ -32,42 +42,53 @@ export function openJobs(root: string) {
   const db = new Database(join(root, 'studio.sqlite'), { timeout: 2500 });
   db.exec('PRAGMA journal_mode = WAL');
   const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  if (version > 1) {
+  if (version > 2) {
     db.close();
     throw new Error('The local database requires a newer version of Generate Studio.');
   }
-  db.exec([
-    'BEGIN IMMEDIATE;',
-    'CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
-    'PRAGMA user_version = 1;',
-    'COMMIT;',
-  ].join('\n'));
+  if (version < 2) {
+    db.exec([
+      'BEGIN IMMEDIATE;',
+      'CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
+      'CREATE TABLE IF NOT EXISTS image_jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
+      'PRAGMA user_version = 2;',
+      'COMMIT;',
+    ].join('\n'));
+  }
+  return {
+    ...openTable<Job, JobStatus>(db, 'jobs', activeStatuses),
+    images: openTable<ImageJob, ImageJobStatus>(db, 'image_jobs', activeImageStatuses),
+    close: () => db.close(),
+  };
+}
 
-  const byId = db.prepare('SELECT document FROM jobs WHERE id = ?');
-  const all = db.prepare('SELECT document FROM jobs ORDER BY created_at DESC, rowid DESC');
+function openTable<Row extends { id: string; createdAt: string; status: Status }, Status extends string>(
+  db: sqlite.DatabaseSync, table: 'jobs' | 'image_jobs', active: readonly Status[],
+) {
+  const byId = db.prepare('SELECT document FROM ' + table + ' WHERE id = ?');
+  const all = db.prepare('SELECT document FROM ' + table + ' ORDER BY created_at DESC, rowid DESC');
   const next = db.prepare(
-    'SELECT document FROM jobs WHERE status IN (' + activeStatuses.map(() => '?').join(',') + ') ORDER BY created_at, rowid LIMIT 1',
+    'SELECT document FROM ' + table + ' WHERE status IN (' + active.map(() => '?').join(',') + ') ORDER BY created_at, rowid LIMIT 1',
   );
-  const insert = db.prepare('INSERT INTO jobs (id, created_at, status, document) VALUES (?, ?, ?, ?)');
-  const update = db.prepare('UPDATE jobs SET status = ?, document = ? WHERE id = ?');
+  const insert = db.prepare('INSERT INTO ' + table + ' (id, created_at, status, document) VALUES (?, ?, ?, ?)');
+  const update = db.prepare('UPDATE ' + table + ' SET status = ?, document = ? WHERE id = ?');
 
-  function decode(row: Record<string, unknown> | undefined): Job | undefined {
-    return row ? JSON.parse(String(row.document)) as Job : undefined;
+  function decode(row: Record<string, unknown> | undefined): Row | undefined {
+    return row ? JSON.parse(String(row.document)) as Row : undefined;
   }
 
   return {
     get: (id: string) => decode(byId.get(id)),
     list: () => all.all().map(row => decode(row)!),
-    next: () => decode(next.get(...activeStatuses)),
-    insert(job: Job) {
+    next: () => decode(next.get(...active)),
+    insert(job: Row) {
       insert.run(job.id, job.createdAt, job.status, JSON.stringify(job));
     },
-    update(job: Job, status: JobStatus, changes: Partial<Job> = {}) {
+    update(job: Row, status: Status, changes: Partial<Row> = {}): Row {
       const updated = { ...job, ...changes, status };
       update.run(status, JSON.stringify(updated), job.id);
       return updated;
     },
-    close: () => db.close(),
   };
 }
 

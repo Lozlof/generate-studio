@@ -1,41 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   activeStatuses, aspectLabel, estimateCost, examplePrompt, imageTypes, limits, listRates, resolutions, statusLabels,
 } from '../shared/recast.ts';
 import type { AppConfig, JobDetail, JobStatus, JobSummary, Resolution, VideoInfo } from '../shared/recast.ts';
+import { ImageStudio } from './image-studio.tsx';
+import { api, JobBadge, shortDate, StudioHeader, useJobHistory, usePreviewFiles } from './studio-ui.tsx';
 import './studio.css';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const money = (estimate: number) => dollars.format(estimate / 10_000);
-
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch('/api/' + path, init);
-  if (!response.ok) {
-    const body = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(body?.error ?? 'Could not reach the local studio.');
-  }
-  return response.json() as Promise<T>;
-}
-
-function usePreviewFiles(files: File[]) {
-  const [previews, setPreviews] = useState<{ file: File; url: string }[]>([]);
-  useEffect(() => {
-    const next = files.map(file => ({ file, url: URL.createObjectURL(file) }));
-    setPreviews(next);
-    return () => next.forEach(item => URL.revokeObjectURL(item.url));
-  }, [files]);
-  return previews;
-}
 
 function ClipInfo({ info }: { info: VideoInfo }) {
   return <span className="clip-info">{aspectLabel(info)} <span aria-hidden="true">·</span> {info.width} × {info.height} <span aria-hidden="true">·</span> {Number(info.seconds.toFixed(2))}s</span>;
 }
 
 function Status({ value }: { value: JobStatus }) {
-  return <span className={'status status-' + value}><span aria-hidden="true" />{statusLabels[value]}</span>;
+  return <JobBadge status={value} label={statusLabels[value]} />;
 }
 
 function VideoCard({ title, info, action, children }: {
@@ -66,11 +48,7 @@ function Placeholder({ kind, children, action }: { kind: 'source' | 'result'; ch
 }
 
 function Studio() {
-  const [config, setConfig] = useState<AppConfig>();
-  const [networkIssue, setNetworkIssue] = useState('');
-  const [jobs, setJobs] = useState<JobSummary[]>([]);
-  const [selected, setSelected] = useState<string>();
-  const [job, setJob] = useState<JobDetail>();
+  const { config, networkIssue, jobs, selected, select, showDetail, selectedJob } = useJobHistory<AppConfig, JobSummary, JobDetail>();
   const [source, setSource] = useState<File[]>([]);
   const [sourceInfo, setSourceInfo] = useState<VideoInfo>();
   const [sourceIssue, setSourceIssue] = useState('');
@@ -87,39 +65,6 @@ function Studio() {
   const sourcePreview = usePreviewFiles(source)[0];
   const referencePreviews = usePreviewFiles(references);
 
-  useEffect(() => {
-    let current = true;
-    let running = false;
-    async function refresh() {
-      if (running) return;
-      running = true;
-      try {
-        const [settings, history, detail] = await Promise.all([
-          api<AppConfig>('config'), api<JobSummary[]>('jobs'),
-          selected ? api<JobDetail>('jobs/' + selected) : Promise.resolve(undefined),
-        ]);
-        if (!current) return;
-        setConfig(settings);
-        setJobs(history);
-        if (detail) setJob(detail);
-        setNetworkIssue('');
-      } catch (error) {
-        if (current) setNetworkIssue(error instanceof Error ? error.message : 'Could not reach the local studio.');
-      } finally {
-        running = false;
-      }
-    }
-    void refresh();
-    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 2000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      current = false;
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [selected]);
-
-  const selectedJob = job?.id === selected ? job : undefined;
   const watchingJob = selected !== undefined;
   const clip = source[0];
   const durationIssue = sourceInfo && (sourceInfo.seconds < limits.minSeconds || sourceInfo.seconds > limits.maxSeconds)
@@ -163,12 +108,6 @@ function Studio() {
     editDraft();
     setReferenceIssue('');
     setReferences([...references, ...selection]);
-  }
-
-  function showDetail(detail: JobDetail) {
-    setSelected(detail.id);
-    setJob(detail);
-    setJobs(current => [detail, ...current.filter(item => item.id !== detail.id)]);
   }
 
   async function generate(event: FormEvent) {
@@ -229,16 +168,12 @@ function Studio() {
 
   return (
     <>
-      <header className="top-bar">
-        <div className="top-inner">
-          <div className="wordmark"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>Generate Studio</div>
-          <button type="button" className="button button-small" disabled={sending || !watchingJob} onClick={() => {
-            setSelected(undefined);
-            setJob(undefined);
-            setActionIssue('');
-          }}>New recast</button>
-        </div>
-      </header>
+      <StudioHeader active="recast" action={
+        <button type="button" className="button button-small" disabled={sending || !watchingJob} onClick={() => {
+          select();
+          setActionIssue('');
+        }}>New recast</button>
+      } />
 
       <main className="shell">
         <div className="workspace-heading">
@@ -286,7 +221,7 @@ function Studio() {
                 : <ul>{jobs.map(item => (
                     <li key={item.id}>
                       <button type="button" className="history-row" disabled={sending} aria-pressed={selected === item.id} onClick={() => {
-                        setSelected(item.id);
+                        select(item.id);
                         setActionIssue('');
                       }}>
                         <span className="history-file"><strong>{item.sourceName}</strong><small>{shortDate.format(new Date(item.createdAt))}</small></span>
@@ -376,4 +311,4 @@ function Studio() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Studio />);
+createRoot(document.getElementById('root')!).render(location.pathname === '/images' || location.pathname === '/images/' ? <ImageStudio /> : <Studio />);

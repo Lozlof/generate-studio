@@ -23,6 +23,12 @@ Enter credentials in the local environment. Keep .env, other secret files, and t
 
 The studio displays the source and result at their measured display ratios. It uploads the source unchanged and saves the provider's output bytes unchanged, including the audio returned by Higgsfield. The estimate uses the source length rounded up to a whole second and public output rates of $0.0739, $0.1471, and $0.2936 per second at 480p, 720p, and 1080p respectively. Check the Higgsfield console for the actual charge. [Object Swap model and rates](https://open.higgsfield.ai/models/higgsfield/genjutsu-light/object-swap/v1.0/playground)
 
+## FLUX.3 Image
+
+Create an API key and add credits in the Black Forest Labs dashboard. Set `BFL_API_KEY` to the copied key in your local `.env` and restart the server. Open **Images**, enter a prompt, and optionally attach up to ten JPEG, PNG, or WebP photos. Each photo must be at least 256 pixels on each side and at most 16 MP. The studio accepts up to 10 MiB per file and 30 MiB combined. [BFL dashboard](https://dashboard.bfl.ai) · [FLUX.3 Image API reference](https://docs.bfl.ai/api-reference/utility/generate-an-image-with-flux-3)
+
+Each **Generate image** click submits one request to BFL using your API balance. Image history and results are kept in `data/studio.sqlite` and `data/image-jobs`. **Resume** checks a known request again. If you see **Submission unconfirmed**, check your BFL project before generating again.
+
 ## Recovery and storage
 
 The server listens on loopback. It keeps SQLite job history in data/studio.sqlite and the original files and saved outputs under data/jobs. Back up that directory with the server stopped to retain history and media together. It can grow as results accumulate.

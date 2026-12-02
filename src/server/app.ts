@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import multipart from '@fastify/multipart';
 import staticFiles from '@fastify/static';
@@ -7,8 +7,12 @@ import type { FastifyRequest } from 'fastify';
 import { estimateCost, isResolution, limits, listRates, resolutions } from '../shared/recast.ts';
 import type { AppConfig, Resolution } from '../shared/recast.ts';
 import { createHiggsfield } from './higgsfield.ts';
+import { createBfl } from './bfl.ts';
+import { registerImageRoutes } from './image-routes.ts';
+import { createImageWorker } from './image-worker.ts';
+import { openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, outputFile, summarize } from './jobs.ts';
-import type { Job, StoredAsset } from './jobs.ts';
+import type { ImageJob, Job, StoredAsset } from './jobs.ts';
 import { InputError, inspectReference, inspectVideo, writeBounded } from './media.ts';
 import { createWorker } from './worker.ts';
 
@@ -19,8 +23,15 @@ type Options = {
   webDirectory?: string;
   credential?: string;
   transport?: typeof fetch;
+  bflCredential?: string;
+  bflTransport?: typeof fetch;
   timing?: Parameters<typeof createWorker>[4];
 };
+
+function serverCredential(value: string | undefined) {
+  const trimmed = value?.trim();
+  return trimmed && /^[\x21-\x7e]+$/.test(trimmed) ? trimmed : undefined;
+}
 
 function fileName(value: string, fallback: string) {
   return basename(value.replaceAll('\\', '/')).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 180) || fallback;
@@ -81,12 +92,9 @@ async function ingest(request: FastifyRequest, directory: string) {
 
 export async function createApp(options: Options) {
   const { dataDirectory, webDirectory } = options;
-  const credential = options.credential?.trim();
-  const validCredential = credential && /^[\x21-\x7e]+$/.test(credential) ? credential : undefined;
-  const jobsDirectory = join(dataDirectory, 'jobs');
-  const stagingDirectory = join(dataDirectory, 'staging');
-  await mkdir(jobsDirectory, { recursive: true, mode: 0o700 });
-  await mkdir(stagingDirectory, { recursive: true, mode: 0o700 });
+  const credential = serverCredential(options.credential);
+  const bflCredential = serverCredential(options.bflCredential);
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
 
   const app = Fastify({
     logger: { level: 'warn' },
@@ -94,10 +102,15 @@ export async function createApp(options: Options) {
     requestTimeout: 180_000,
   });
   const store = openJobs(dataDirectory);
-  const worker = validCredential
-    ? createWorker(store, dataDirectory, createHiggsfield(validCredential, options.transport), message => app.log.error(message), options.timing)
+  const files = await openJobFiles<Job>(dataDirectory, 'jobs', 'staging', store);
+  const imageFiles = await openJobFiles<ImageJob>(dataDirectory, 'image-jobs', 'image-staging', store.images);
+  const report = (message: string) => app.log.error(message);
+  const worker = credential
+    ? createWorker(store, dataDirectory, createHiggsfield(credential, options.transport), report, options.timing)
     : undefined;
-  const intake = new Set<string>();
+  const imageWorker = bflCredential
+    ? createImageWorker(store.images, imageFiles.directory, createBfl(bflCredential, options.bflTransport), report, options.timing)
+    : undefined;
   const allowedOrigins = new Set([options.origin, ...(options.devOrigin ? [options.devOrigin] : [])]);
   const allowedHosts = new Set([...allowedOrigins].map(origin => new URL(origin).host));
 
@@ -130,9 +143,14 @@ export async function createApp(options: Options) {
 
   await app.register(multipart);
   await app.register(staticFiles, { root: webDirectory ?? dataDirectory, serve: Boolean(webDirectory), cacheControl: false });
+  if (webDirectory) {
+    app.get('/images', (_request, reply) => reply.sendFile('index.html'));
+    app.get('/images/', (_request, reply) => reply.redirect('/images'));
+  }
+  registerImageRoutes(app, store.images, imageFiles, imageWorker);
 
   app.get('/api/config', (): AppConfig => ({
-    configured: Boolean(validCredential), limits, rates: listRates, resolutions,
+    configured: Boolean(credential), limits, rates: listRates, resolutions,
   }));
   app.get('/api/jobs', () => store.list().map(summarize));
 
@@ -153,34 +171,15 @@ export async function createApp(options: Options) {
     if (existing) return reply.code(202).send(describe(existing));
     if (!worker) throw new InputError('Set HF_KEY on the server and restart the studio.', 503);
     if (!request.isMultipart()) throw new InputError('Select local files to generate a video.', 415);
-    if (intake.has(id)) throw new InputError('This upload is already being received. Check history in a moment.', 409);
-
-    intake.add(id);
-    const temporary = join(stagingDirectory, id);
-    const directory = join(jobsDirectory, id);
-    let moved = false;
-    let committed = false;
-    try {
-      await rm(temporary, { recursive: true, force: true });
-      await mkdir(temporary, { mode: 0o700 });
-      const input = await ingest(request, temporary);
-      const job: Job = {
+    const job = await files.create(id, async directory => {
+      const input = await ingest(request, directory);
+      return {
         ...input, id, createdAt: new Date().toISOString(), status: 'pending',
         estimate: estimateCost(input.sourceInfo.seconds, listRates[input.resolution]),
       };
-      await rm(directory, { recursive: true, force: true });
-      await rename(temporary, directory);
-      moved = true;
-      store.insert(job);
-      committed = true;
-      void worker.kick();
-      return reply.code(202).send(describe(job));
-    } catch (error) {
-      if (!committed) await rm(moved ? directory : temporary, { recursive: true, force: true }).catch(() => {});
-      throw error;
-    } finally {
-      intake.delete(id);
-    }
+    });
+    void worker.kick();
+    return reply.code(202).send(describe(job));
   });
 
   app.post<JobParams>('/api/jobs/:id/resume', async (request, reply) => {
@@ -205,28 +204,22 @@ export async function createApp(options: Options) {
       } else if (/^reference-[1-8]$/.test(asset)) file = job.references[Number(asset.slice(-1)) - 1];
 
       if (!file) throw new InputError('Media not found.', 404);
-      return reply.type(file.contentType).sendFile(file.file, join(jobsDirectory, job.id));
+      return reply.type(file.contentType).sendFile(file.file, files.directory(job.id));
     },
   );
 
   app.addHook('onClose', async () => {
-    await worker?.stop();
+    await Promise.all([worker?.stop(), imageWorker?.stop()]);
     store.close();
   });
 
   return {
-    app, store, worker,
+    app, store, worker, imageWorker,
     async recover() {
       // Called after the listener has claimed the loopback port.
-      for (const directory of [stagingDirectory, jobsDirectory]) {
-        for (const entry of await readdir(directory, { withFileTypes: true })) {
-          if (!entry.isDirectory() || !jobIdPattern.test(entry.name) || intake.has(entry.name)) continue;
-          if (directory === stagingDirectory || !store.get(entry.name)) {
-            await rm(join(directory, entry.name), { recursive: true, force: true });
-          }
-        }
-      }
+      await Promise.all([files.recover(), imageFiles.recover()]);
       worker?.start();
+      imageWorker?.start();
     },
   };
 }

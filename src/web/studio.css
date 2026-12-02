@@ -122,3 +122,32 @@ textarea { width: 100%; min-height: 116px; resize: vertical; padding: 10px; back
   .history-row { grid-template-columns: minmax(0, 1fr) auto; }
   .history-estimate { display: none; }
 }
+
+.studio-nav { display: flex; justify-content: center; gap: 4px; }
+.studio-nav a { text-decoration: none; padding: 7px 12px; border: 1px solid transparent; border-radius: 7px; color: var(--subtle); font-size: 13px; }
+.studio-nav a:hover, .studio-nav a[aria-current="page"] { color: #f1edf7; border-color: #474052; background: #292532; }
+.top-action { min-width: 100px; text-align: right; }
+
+.image-stage { min-width: 0; height: clamp(250px, 42vw, 535px); background: #101115; border-top: 1px solid #30313a; display: grid; place-items: center; }
+.image-stage > img { min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: contain; }
+.image-workspace .field { font-size: 13px; }
+.image-workspace .field strong { font-size: 14px; }
+.image-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; min-width: 0; }
+.image-workspace select, .image-workspace input[type="number"] {
+  width: 100%; min-width: 0; padding: 8px; border: 1px solid #42424e; border-radius: 7px; background: #17181e; color: inherit; font: inherit;
+}
+.image-workspace select:focus-visible, .image-workspace input:focus-visible, .image-settings summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px;
+}
+.image-settings { border: 1px solid var(--line); border-radius: 8px; }
+.image-settings summary { padding: 9px 11px; font-size: 13px; cursor: pointer; }
+.image-settings > .field { padding: 3px 11px 11px; gap: 10px; }
+.check-option { display: flex; align-items: center; gap: 8px; }
+.check-option input { accent-color: var(--accent); margin: 0; }
+.reference-index { position: absolute; left: 4px; bottom: 4px; padding: 1px 5px; border-radius: 4px; background: #19181de6; font-size: 11px; }
+
+@media (max-width: 520px) {
+  .studio-nav { order: 1; flex-basis: 100%; justify-content: start; }
+  .top-inner { flex-wrap: wrap; padding-block: 10px; gap: 7px; }
+  .image-stage { height: clamp(220px, 75vw, 390px); }
+}

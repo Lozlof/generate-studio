@@ -1,0 +1,101 @@
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+
+export const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch('/api/' + path, init);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error ?? 'Could not reach the local studio.');
+  }
+  return response.json() as Promise<T>;
+}
+
+export function usePreviewFiles(files: File[]) {
+  const [previews, setPreviews] = useState<{ file: File; url: string }[]>([]);
+  useEffect(() => {
+    const next = files.map(file => ({ file, url: URL.createObjectURL(file) }));
+    setPreviews(next);
+    return () => next.forEach(item => URL.revokeObjectURL(item.url));
+  }, [files]);
+  return previews;
+}
+
+export function useJobHistory<Config, Summary extends { id: string }, Detail extends Summary>(prefix = '') {
+  const [config, setConfig] = useState<Config>();
+  const [networkIssue, setNetworkIssue] = useState('');
+  const [jobs, setJobs] = useState<Summary[]>([]);
+  const [selected, setSelected] = useState<string>();
+  const [job, setJob] = useState<Detail>();
+
+  useEffect(() => {
+    let current = true;
+    let running = false;
+    async function refresh() {
+      if (running) return;
+      running = true;
+      try {
+        const [settings, history, detail] = await Promise.all([
+          api<Config>(prefix + 'config'),
+          api<Summary[]>(prefix + 'jobs'),
+          selected ? api<Detail>(prefix + 'jobs/' + selected) : Promise.resolve(undefined),
+        ]);
+        if (!current) return;
+        setConfig(settings);
+        setJobs(history);
+        if (detail) setJob(detail);
+        setNetworkIssue('');
+      } catch (error) {
+        if (current) setNetworkIssue(error instanceof Error ? error.message : 'Could not reach the local studio.');
+      } finally {
+        running = false;
+      }
+    }
+    void refresh();
+    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 2000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      current = false;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [prefix, selected]);
+
+  function showDetail(detail: Detail) {
+    setSelected(detail.id);
+    setJob(detail);
+    setJobs(current => current.some(item => item.id === detail.id)
+      ? current.map(item => item.id === detail.id ? detail : item)
+      : [detail, ...current]);
+  }
+
+  function select(id?: string) {
+    setSelected(id);
+    if (!id) setJob(undefined);
+  }
+
+  return {
+    config, networkIssue, jobs, selected, select, showDetail,
+    selectedJob: job?.id === selected ? job : undefined,
+  };
+}
+
+export function StudioHeader({ active, action }: { active: 'recast' | 'images'; action: ReactNode }) {
+  return (
+    <header className="top-bar">
+      <div className="top-inner">
+        <div className="wordmark"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>Generate Studio</span></div>
+        <nav className="studio-nav" aria-label="Workspaces">
+          <a href="/" aria-current={active === 'recast' ? 'page' : undefined}>Recast</a>
+          <a href="/images" aria-current={active === 'images' ? 'page' : undefined}>Images</a>
+        </nav>
+        <div className="top-action">{action}</div>
+      </div>
+    </header>
+  );
+}
+
+export function JobBadge({ status, label }: { status: string; label: string }) {
+  return <span className={'status status-' + status}><span aria-hidden="true" />{label}</span>;
+}

@@ -33,6 +33,7 @@ export async function writeBounded(
   });
   await pipeline(source, meter, createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal });
   if (!bytes) throw new InputError(label + ' is empty.');
+  return bytes;
 }
 
 export async function inspectVideo(path: string, source: boolean): Promise<VideoInfo> {
@@ -81,9 +82,9 @@ export async function inspectReference(path: string) {
   try {
     const { type, width, height } = await imageSizeFromFile(path);
     if (!width || !height) throw new Error('Invalid image dimensions');
-    if (type === 'jpg') return { extension: 'jpg', contentType: 'image/jpeg' };
-    if (type === 'png') return { extension: 'png', contentType: 'image/png' };
-    if (type === 'webp') return { extension: 'webp', contentType: 'image/webp' };
+    if (type === 'jpg') return { extension: 'jpg', contentType: 'image/jpeg', width, height };
+    if (type === 'png') return { extension: 'png', contentType: 'image/png', width, height };
+    if (type === 'webp') return { extension: 'webp', contentType: 'image/webp', width, height };
   } catch {
     throw new InputError('Could not read a reference image. Choose a JPEG, PNG, or WebP image.');
   }

@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { createJobRunner, realTiming } from './job-runner.ts';
 import { ProviderError } from './higgsfield.ts';
 import type { Higgsfield } from './higgsfield.ts';
 import { outputFile, outputPart } from './jobs.ts';
@@ -10,16 +10,6 @@ import { inspectVideo, saveOutput } from './media.ts';
 const submissionWindow = 15 * 60_000;
 const pollingWindow = 30 * 60_000;
 const unconfirmed = 'Check the Higgsfield Requests page for this run before starting another generation.';
-
-type Timing = {
-  now: () => number;
-  wait: (ms: number, signal: AbortSignal) => Promise<unknown>;
-};
-
-const realTiming: Timing = {
-  now: Date.now,
-  wait: (ms, signal) => sleep(ms, undefined, { signal }),
-};
 
 function explain(error: unknown, fallback: string) {
   if (!(error instanceof ProviderError)) return fallback;
@@ -31,10 +21,8 @@ export function createWorker(
   report: (message: string) => void,
   timing = realTiming,
 ) {
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let task: Promise<void> | undefined;
-  const controller = new AbortController();
-  const { signal } = controller;
+  const runner = createJobRunner(store.next, processJob, report);
+  const { signal } = runner;
 
   async function upload(path: string, type: string) {
     for (let attempt = 0; ; attempt += 1) {
@@ -188,30 +176,5 @@ export function createWorker(
     if (job.requestId) await track(job, directory);
   }
 
-  function kick() {
-    if (task || signal.aborted) return task;
-    task = (async () => {
-      while (!signal.aborted) {
-        const job = store.next();
-        if (!job) return;
-        await processJob(job);
-      }
-    })().catch(() => {
-      if (!signal.aborted) report('The jobs worker encountered a local storage or processing error and will try again.');
-    }).finally(() => { task = undefined; });
-    return task;
-  }
-
-  return {
-    kick,
-    start() {
-      if (!timer) timer = setInterval(kick, 2000).unref();
-      void kick();
-    },
-    async stop() {
-      clearInterval(timer);
-      controller.abort();
-      await task;
-    },
-  };
+  return runner;
 }
