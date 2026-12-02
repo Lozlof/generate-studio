@@ -80,7 +80,7 @@ test('creates one prompt-only request with native dimensions and saves its resul
   assert.equal(request.length, 1);
   assert.equal(request[0].url, bflSubmit);
   assert.equal(request[0].headers.get('x-key'), bflKey);
-  assert.deepEqual(request[0].body, { prompt: 'A paper lantern.\nKeep the framing.', width: 1280, height: 720, grounding: false, safety_tolerance: 2 });
+  assert.deepEqual(request[0].body, { prompt: 'A paper lantern.\nKeep the framing.', width: 1280, height: 720, grounding: false, safety_tolerance: 4 });
   assert.equal(mock.calls.find(call => call.url === bflPoll)?.headers.get('x-key'), bflKey);
   assert.equal(mock.calls.find(call => call.url === bflSample)?.headers.has('x-key'), false);
   const detail = (await app.inject({ url, headers })).json();
@@ -118,7 +118,7 @@ test('uploads ordered validated references and sends match_input and Auto unchan
   await imageWorker?.kick();
   assert.deepEqual(mock.calls[0].body, {
     prompt: 'A paper lantern.\nKeep the framing.', resolution: 'match_input', aspect_ratio: 'auto', grounding: true,
-    safety_tolerance: 2, images: [first.toString('base64'), second.toString('base64')],
+    safety_tolerance: 4, images: [first.toString('base64'), second.toString('base64')],
   });
   const detail = (await app.inject({ url, headers })).json();
   assert.equal(detail.status, 'ready');

@@ -22,9 +22,13 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
   try {
     studio = await start();
     await page.goto(origin);
+    await expect(page.getByRole('heading', { name: 'Tools', exact: true })).toBeVisible();
+    await page.getByRole('main').getByRole('link', { name: /^Recast\b/ }).click();
+    await expect(page).toHaveURL(origin + '/recast');
     await expect(page.getByRole('heading', { name: 'Recast', exact: true })).toBeVisible();
     await page.getByLabel('Source video file').setInputFiles(fixture('vertical.mp4'));
     await page.getByLabel('Reference image files').setInputFiles(fixture('reference.png'));
+    await expect(page.getByLabel('Prompt')).toHaveValue('');
     await page.getByLabel('Prompt').fill('Replace the colored shape with the reference.');
     await expect(page.getByText('≈$0.37', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Generate video' }).click();
@@ -51,6 +55,9 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
     await page.getByRole('button', { name: /vertical\.mp4/ }).click();
     await expect(page.getByRole('link', { name: 'Download' })).toBeVisible();
     expect(upstream.intents.size).toBe(1);
+
+    await page.getByRole('link', { name: 'Generate Studio' }).click();
+    await expect(page).toHaveURL(origin + '/');
   } finally {
     await studio?.app.close();
     await rm(dataDirectory, { recursive: true, force: true });

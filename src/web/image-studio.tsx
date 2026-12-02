@@ -21,10 +21,21 @@ function ImageStatus({ value }: { value: ImageJobStatus }) {
   return <JobBadge status={value} label={imageStatusLabels[value]} />;
 }
 
+function AspectPreview({ ratio }: { ratio: ImageRatio }) {
+  const [wide, tall] = ratio === 'auto' ? [1, 1] : ratio.split(':').map(Number);
+  const scale = (ratio === 'auto' ? 14 : 20) / Math.max(wide, tall);
+  return <span className="ratio-icon" aria-hidden="true">
+    <span className={ratio === 'auto' ? 'ratio-frame ratio-auto' : 'ratio-frame'}
+      style={{ width: wide * scale, height: tall * scale }} />
+  </span>;
+}
+
+const ratioLabel = (ratio: ImageRatio) => ratio === 'auto' ? 'Auto' : ratio;
+
 function sizeLabel(size: ImageSize) {
   if ('width' in size) return size.width + ' × ' + size.height;
   const label = imageTiers.find(tier => tier.id === size.resolution)?.label ?? 'Match first reference';
-  return label + ' · ' + (size.aspectRatio === 'auto' ? 'Auto' : size.aspectRatio);
+  return label + ' · ' + ratioLabel(size.aspectRatio);
 }
 
 function ImageDetails({ job, configured, sending, resume }: {
@@ -68,6 +79,7 @@ export function ImageStudio() {
   const [referenceMeta, setReferenceMeta] = useState(new Map<File, ImageDimensions | null>());
   const [referenceWarning, setReferenceWarning] = useState('');
   const [aspectRatio, setAspectRatio] = useState<ImageRatio>('auto');
+  const [ratioPickerOpen, setRatioPickerOpen] = useState(false);
   const [resolution, setResolution] = useState<ImageResolution>('1k');
   const [custom, setCustom] = useState(false);
   const [width, setWidth] = useState('1024');
@@ -77,6 +89,7 @@ export function ImageStudio() {
   const [sending, setSending] = useState(false);
   const [issue, setIssue] = useState('');
   const referenceInput = useRef<HTMLInputElement>(null);
+  const ratioTrigger = useRef<HTMLButtonElement>(null);
   const requestInProgress = useRef(false);
   const draftId = useRef<string | undefined>(undefined);
   const previews = usePreviewFiles(references);
@@ -185,7 +198,7 @@ export function ImageStudio() {
   const referenceError = referenceWarning || imageIssue;
   return (
     <>
-      <StudioHeader active="images" action={
+      <StudioHeader active="/images" action={
         <button className="button button-small" type="button" disabled={sending || !selected} onClick={() => chooseJob()}>New image</button>
       } />
       <main className="shell">
@@ -243,12 +256,34 @@ export function ImageStudio() {
                   {promptIssue && <p role="alert" className="banner">{promptIssue}</p>}
                 </div>
 
-                {!custom && <div className="image-field-row">
-                  <label className="field">Aspect ratio
-                    <select value={aspectRatio} disabled={sending} onChange={event => { edit(); setAspectRatio(event.target.value as ImageRatio); }}>
-                      {imageRatios.map(ratio => <option key={ratio} value={ratio}>{ratio === 'auto' ? 'Auto' : ratio}</option>)}
-                    </select>
-                  </label>
+                {!custom && <div className="image-field-row image-size-controls">
+                  <div className="field">
+                    <span id="ratio-label">Aspect ratio</span>
+                    <button type="button" className="ratio-trigger" ref={ratioTrigger} disabled={sending}
+                      aria-labelledby="ratio-label ratio-value" aria-expanded={ratioPickerOpen} aria-controls="ratio-options"
+                      onClick={() => setRatioPickerOpen(open => !open)}>
+                      <AspectPreview ratio={aspectRatio} />
+                      <span id="ratio-value">{ratioLabel(aspectRatio)}</span>
+                      <span className="ratio-chevron" aria-hidden="true">⌄</span>
+                    </button>
+                  </div>
+                  <fieldset id="ratio-options" className="ratio-options" aria-label="Aspect ratio choices"
+                    hidden={!ratioPickerOpen} disabled={sending}
+                    onKeyDown={event => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        setRatioPickerOpen(false);
+                        ratioTrigger.current?.focus();
+                      }
+                    }}>
+                    <div className="ratio-choices">
+                      {imageRatios.map(ratio => <label className="ratio-choice" key={ratio}>
+                        <input type="radio" name="image-aspect-ratio" value={ratio} checked={aspectRatio === ratio}
+                          onChange={() => { edit(); setAspectRatio(ratio); }} />
+                        <span><AspectPreview ratio={ratio} />{ratioLabel(ratio)}</span>
+                      </label>)}
+                    </div>
+                  </fieldset>
                   <label className="field">Resolution
                     <select value={resolution} disabled={sending} onChange={event => { edit(); setResolution(event.target.value as ImageResolution); }}>
                       {imageTiers.map(tier => <option key={tier.id} value={tier.id}>{tier.label}</option>)}
@@ -290,14 +325,18 @@ export function ImageStudio() {
                     <label className="check-option"><input type="checkbox" checked={grounding} disabled={sending}
                       onChange={event => { edit(); setGrounding(event.target.checked); }} /> Grounding</label>
                     <p className="hint">Let FLUX.3 search the web and images for context.</p>
-                    <label className="field">Moderation sensitivity
-                      <select value={moderation} disabled={sending} onChange={event => {
+                    <div className="field">
+                      <label htmlFor="image-moderation">Moderation sensitivity</label>
+                      <select id="image-moderation" aria-describedby="image-moderation-help" value={moderation} disabled={sending} onChange={event => {
                         edit();
                         setModeration(Number(event.target.value) as ImageSettings['safetyTolerance']);
                       }}>
-                        {moderationLevels.map(level => <option key={level} value={level}>{level === 0 ? '0 (strictest)' : level}</option>)}
+                        {moderationLevels.map(level => <option key={level} value={level}>
+                          {level === 0 ? '0 (strictest)' : level === 4 ? '4 (least strict)' : level}
+                        </option>)}
                       </select>
-                    </label>
+                      <p className="hint" id="image-moderation-help">Controls how strictly BFL screens your prompt, photos, and result. 0 is strictest and 4 is least strict.</p>
+                    </div>
                   </div>
                 </details>
 

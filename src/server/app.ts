@@ -6,6 +6,7 @@ import Fastify, { LogController } from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import { estimateCost, isResolution, limits, listRates, resolutions } from '../shared/recast.ts';
 import type { AppConfig, Resolution } from '../shared/recast.ts';
+import { studioTools } from '../shared/studio-tools.ts';
 import { createHiggsfield } from './higgsfield.ts';
 import { createBfl } from './bfl.ts';
 import { registerImageRoutes } from './image-routes.ts';
@@ -144,8 +145,10 @@ export async function createApp(options: Options) {
   await app.register(multipart);
   await app.register(staticFiles, { root: webDirectory ?? dataDirectory, serve: Boolean(webDirectory), cacheControl: false });
   if (webDirectory) {
-    app.get('/images', (_request, reply) => reply.sendFile('index.html'));
-    app.get('/images/', (_request, reply) => reply.redirect('/images'));
+    for (const { path } of studioTools) {
+      app.get(path, (_request, reply) => reply.sendFile('index.html'));
+      app.get(path + '/', (_request, reply) => reply.redirect(path));
+    }
   }
   registerImageRoutes(app, store.images, imageFiles, imageWorker);
 

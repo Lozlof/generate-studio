@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { studioTools } from '../shared/studio-tools.ts';
+import type { ToolPath } from '../shared/studio-tools.ts';
 
 export const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -81,16 +83,19 @@ export function useJobHistory<Config, Summary extends { id: string }, Detail ext
   };
 }
 
-export function StudioHeader({ active, action }: { active: 'recast' | 'images'; action: ReactNode }) {
+export function StudioHeader({ active, action }: { active?: ToolPath; action?: ReactNode }) {
   return (
     <header className="top-bar">
       <div className="top-inner">
-        <div className="wordmark"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>Generate Studio</span></div>
-        <nav className="studio-nav" aria-label="Workspaces">
-          <a href="/" aria-current={active === 'recast' ? 'page' : undefined}>Recast</a>
-          <a href="/images" aria-current={active === 'images' ? 'page' : undefined}>Images</a>
-        </nav>
-        <div className="top-action">{action}</div>
+        <a className="wordmark" href="/" aria-current={active ? undefined : 'page'}>
+          <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>Generate Studio</span>
+        </a>
+        {active && <nav className="studio-nav" aria-label="Tools">
+          {studioTools.map(({ path, name }) => (
+            <a key={path} href={path} aria-current={active === path ? 'page' : undefined}>{name}</a>
+          ))}
+        </nav>}
+        {action && <div className="top-action">{action}</div>}
       </div>
     </header>
   );

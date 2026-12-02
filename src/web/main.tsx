@@ -2,9 +2,11 @@ import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  activeStatuses, aspectLabel, estimateCost, examplePrompt, imageTypes, limits, listRates, resolutions, statusLabels,
+  activeStatuses, aspectLabel, estimateCost, imageTypes, limits, listRates, resolutions, statusLabels,
 } from '../shared/recast.ts';
 import type { AppConfig, JobDetail, JobStatus, JobSummary, Resolution, VideoInfo } from '../shared/recast.ts';
+import { studioTools } from '../shared/studio-tools.ts';
+import type { ToolPath } from '../shared/studio-tools.ts';
 import { ImageStudio } from './image-studio.tsx';
 import { api, JobBadge, shortDate, StudioHeader, useJobHistory, usePreviewFiles } from './studio-ui.tsx';
 import './studio.css';
@@ -47,14 +49,14 @@ function Placeholder({ kind, children, action }: { kind: 'source' | 'result'; ch
   );
 }
 
-function Studio() {
+function RecastStudio() {
   const { config, networkIssue, jobs, selected, select, showDetail, selectedJob } = useJobHistory<AppConfig, JobSummary, JobDetail>();
   const [source, setSource] = useState<File[]>([]);
   const [sourceInfo, setSourceInfo] = useState<VideoInfo>();
   const [sourceIssue, setSourceIssue] = useState('');
   const [references, setReferences] = useState<File[]>([]);
   const [referenceIssue, setReferenceIssue] = useState('');
-  const [prompt, setPrompt] = useState(examplePrompt);
+  const [prompt, setPrompt] = useState('');
   const [resolution, setResolution] = useState<Resolution>('480p');
   const [actionIssue, setActionIssue] = useState('');
   const [sending, setSending] = useState(false);
@@ -168,7 +170,7 @@ function Studio() {
 
   return (
     <>
-      <StudioHeader active="recast" action={
+      <StudioHeader active="/recast" action={
         <button type="button" className="button button-small" disabled={sending || !watchingJob} onClick={() => {
           select();
           setActionIssue('');
@@ -277,10 +279,11 @@ function Studio() {
 
                 <label className="field">
                   <span className="field-heading"><strong>Prompt</strong><span>Optional</span></span>
-                  <textarea value={prompt} disabled={sending} maxLength={limits.promptCharacters} onChange={event => {
-                    editDraft();
-                    setPrompt(event.target.value);
-                  }} />
+                  <textarea value={prompt} disabled={sending} maxLength={limits.promptCharacters}
+                    placeholder="Describe what you want to change in the video." onChange={event => {
+                      editDraft();
+                      setPrompt(event.target.value);
+                    }} />
                 </label>
                 <fieldset className="field">
                   <legend>Output resolution</legend>
@@ -311,4 +314,36 @@ function Studio() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(location.pathname === '/images' || location.pathname === '/images/' ? <ImageStudio /> : <Studio />);
+function LandingPage() {
+  return (
+    <>
+      <StudioHeader />
+      <main className="shell">
+        <div className="workspace-heading"><h1>Tools</h1></div>
+        <ul className="tool-grid" role="list">
+          {studioTools.map(({ path, name, description }) => (
+            <li key={path}>
+              <a className="tool-card" href={path}>
+                <div>
+                  <h2>{name}</h2>
+                  <p>{description}</p>
+                </div>
+                <span aria-hidden="true">→</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </main>
+    </>
+  );
+}
+
+const toolPages: Record<ToolPath, () => ReactNode> = {
+  '/recast': RecastStudio,
+  '/images': ImageStudio,
+};
+const { pathname } = window.location;
+const selectedTool = studioTools.find(({ path }) => pathname === path || pathname === path + '/');
+const Page = selectedTool ? toolPages[selectedTool.path] : LandingPage;
+
+createRoot(document.getElementById('root')!).render(<Page />);

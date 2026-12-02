@@ -13,7 +13,6 @@ export const limits = {
 
 export const listRates = { '480p': 739, '720p': 1471, '1080p': 2936 } satisfies Record<Resolution, number>;
 export const imageTypes = ['image/jpeg', 'image/png', 'image/webp'] as const;
-export const examplePrompt = 'Replace the main person with the character in the reference images. Preserve the original scene, camera movement, lighting, and performance.';
 
 export function isResolution(value: unknown): value is Resolution {
   return resolutions.some(resolution => resolution === value);

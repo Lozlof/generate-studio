@@ -33,7 +33,7 @@ export type ImageSize = { resolution: ImageResolution; aspectRatio: ImageRatio }
 export type ImageSettings = { size: ImageSize; grounding: boolean; safetyTolerance: typeof moderationLevels[number] };
 
 export const imageDefaults: ImageSettings = {
-  size: { resolution: '1k', aspectRatio: 'auto' }, grounding: true, safetyTolerance: 2,
+  size: { resolution: '1k', aspectRatio: 'auto' }, grounding: true, safetyTolerance: 4,
 };
 
 export function imageSizeIssue(size: ImageSize, referenceCount: number): string | undefined {
