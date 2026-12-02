@@ -1,5 +1,5 @@
 import { mkdir, rename } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import multipart from '@fastify/multipart';
 import staticFiles from '@fastify/static';
 import Fastify, { LogController } from 'fastify';
@@ -13,8 +13,11 @@ import { registerImageRoutes } from './image-routes.ts';
 import { createImageWorker } from './image-worker.ts';
 import { openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, outputFile, summarize } from './jobs.ts';
-import type { ImageJob, Job, StoredAsset } from './jobs.ts';
-import { InputError, inspectReference, inspectVideo, writeBounded } from './media.ts';
+import type { EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
+import { fileName, InputError, inspectReference, inspectVideo, writeBounded } from './media.ts';
+import { createRunway } from './runway.ts';
+import { registerEditRoutes } from './video-edit-routes.ts';
+import { createEditWorker } from './video-edit-worker.ts';
 import { createWorker } from './worker.ts';
 
 type Options = {
@@ -26,16 +29,14 @@ type Options = {
   transport?: typeof fetch;
   bflCredential?: string;
   bflTransport?: typeof fetch;
+  runwayCredential?: string;
+  runwayTransport?: typeof fetch;
   timing?: Parameters<typeof createWorker>[4];
 };
 
 function serverCredential(value: string | undefined) {
   const trimmed = value?.trim();
   return trimmed && /^[\x21-\x7e]+$/.test(trimmed) ? trimmed : undefined;
-}
-
-function fileName(value: string, fallback: string) {
-  return basename(value.replaceAll('\\', '/')).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 180) || fallback;
 }
 
 async function ingest(request: FastifyRequest, directory: string) {
@@ -95,6 +96,7 @@ export async function createApp(options: Options) {
   const { dataDirectory, webDirectory } = options;
   const credential = serverCredential(options.credential);
   const bflCredential = serverCredential(options.bflCredential);
+  const runwayCredential = serverCredential(options.runwayCredential);
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
 
   const app = Fastify({
@@ -105,12 +107,16 @@ export async function createApp(options: Options) {
   const store = openJobs(dataDirectory);
   const files = await openJobFiles<Job>(dataDirectory, 'jobs', 'staging', store);
   const imageFiles = await openJobFiles<ImageJob>(dataDirectory, 'image-jobs', 'image-staging', store.images);
+  const editFiles = await openJobFiles<EditJob>(dataDirectory, 'video-edit-jobs', 'video-edit-staging', store.edits);
   const report = (message: string) => app.log.error(message);
   const worker = credential
     ? createWorker(store, dataDirectory, createHiggsfield(credential, options.transport), report, options.timing)
     : undefined;
   const imageWorker = bflCredential
     ? createImageWorker(store.images, imageFiles.directory, createBfl(bflCredential, options.bflTransport), report, options.timing)
+    : undefined;
+  const editWorker = runwayCredential
+    ? createEditWorker(store.edits, editFiles.directory, createRunway(runwayCredential, options.runwayTransport), report, options.timing)
     : undefined;
   const allowedOrigins = new Set([options.origin, ...(options.devOrigin ? [options.devOrigin] : [])]);
   const allowedHosts = new Set([...allowedOrigins].map(origin => new URL(origin).host));
@@ -151,6 +157,7 @@ export async function createApp(options: Options) {
     }
   }
   registerImageRoutes(app, store.images, imageFiles, imageWorker);
+  registerEditRoutes(app, store.edits, editFiles, editWorker);
 
   app.get('/api/config', (): AppConfig => ({
     configured: Boolean(credential), limits, rates: listRates, resolutions,
@@ -212,17 +219,18 @@ export async function createApp(options: Options) {
   );
 
   app.addHook('onClose', async () => {
-    await Promise.all([worker?.stop(), imageWorker?.stop()]);
+    await Promise.all([worker?.stop(), imageWorker?.stop(), editWorker?.stop()]);
     store.close();
   });
 
   return {
-    app, store, worker, imageWorker,
+    app, store, worker, imageWorker, editWorker,
     async recover() {
       // Called after the listener has claimed the loopback port.
-      await Promise.all([files.recover(), imageFiles.recover()]);
+      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover()]);
       worker?.start();
       imageWorker?.start();
+      editWorker?.start();
     },
   };
 }

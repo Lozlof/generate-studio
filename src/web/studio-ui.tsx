@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { aspectLabel } from '../shared/recast.ts';
+import type { VideoInfo } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
 import type { ToolPath } from '../shared/studio-tools.ts';
 
@@ -103,4 +105,34 @@ export function StudioHeader({ active, action }: { active?: ToolPath; action?: R
 
 export function JobBadge({ status, label }: { status: string; label: string }) {
   return <span className={'status status-' + status}><span aria-hidden="true" />{label}</span>;
+}
+
+export function VideoCard({ title, info, action, children }: {
+  title: string;
+  info?: VideoInfo;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="video-card" aria-label={title}>
+      <div className="video-card-head">
+        <div>
+          <h2>{title}</h2>
+          {info && <span className="clip-info">{aspectLabel(info)} <span aria-hidden="true">·</span> {info.width} × {info.height} <span aria-hidden="true">·</span> {Number(info.seconds.toFixed(2))}s</span>}
+        </div>
+        {action}
+      </div>
+      <div className="video-stage">{children}</div>
+    </section>
+  );
+}
+
+export function VideoPlaceholder({ kind, children, action }: { kind: 'source' | 'result'; children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="placeholder">
+      <span className={'film-icon film-' + kind} aria-hidden="true">{kind === 'source' ? '＋' : '▷'}</span>
+      <div>{children}</div>
+      {action}
+    </div>
+  );
 }

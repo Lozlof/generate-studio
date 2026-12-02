@@ -18,6 +18,7 @@ const studio = await createApp({
   devOrigin: dev ? 'http://127.0.0.1:5173' : undefined,
   credential: process.env.HF_KEY,
   bflCredential: process.env.BFL_API_KEY,
+  runwayCredential: process.env.RUNWAYML_API_SECRET,
 });
 
 try {

@@ -5,6 +5,8 @@ import type { JobDetail, JobStatus, JobSummary, VideoInfo } from '../shared/reca
 import type { GenerationInput } from './higgsfield.ts';
 import { activeImageStatuses } from '../shared/images.ts';
 import type { ImageDimensions, ImageJobStatus, ImageJobSummary } from '../shared/images.ts';
+import { activeEditStatuses } from '../shared/video-edit.ts';
+import type { EditJobSummary, EditStatus, PublicFigureThreshold } from '../shared/video-edit.ts';
 
 export type StoredAsset = { name: string; file: string; contentType: string };
 
@@ -30,6 +32,17 @@ export type ImageJob = ImageJobSummary & {
   pollingUrl?: string;
 };
 
+export type EditJob = Omit<EditJobSummary, 'sourceName'> & {
+  prompt: string;
+  publicFigureThreshold?: PublicFigureThreshold;
+  source: StoredAsset;
+  keyframes: (StoredAsset & { seconds: number })[];
+  outputInfo?: VideoInfo;
+  taskId?: string;
+  providerComplete?: boolean;
+  issue?: string;
+};
+
 export const jobIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const outputFile = 'result.mp4';
 export const outputPart = 'result.part';
@@ -42,28 +55,30 @@ export function openJobs(root: string) {
   const db = new Database(join(root, 'studio.sqlite'), { timeout: 2500 });
   db.exec('PRAGMA journal_mode = WAL');
   const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  if (version > 2) {
+  if (version > 3) {
     db.close();
     throw new Error('The local database requires a newer version of Generate Studio.');
   }
-  if (version < 2) {
+  if (version < 3) {
     db.exec([
       'BEGIN IMMEDIATE;',
       'CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
       'CREATE TABLE IF NOT EXISTS image_jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
-      'PRAGMA user_version = 2;',
+      'CREATE TABLE IF NOT EXISTS video_edit_jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
+      'PRAGMA user_version = 3;',
       'COMMIT;',
     ].join('\n'));
   }
   return {
     ...openTable<Job, JobStatus>(db, 'jobs', activeStatuses),
     images: openTable<ImageJob, ImageJobStatus>(db, 'image_jobs', activeImageStatuses),
+    edits: openTable<EditJob, EditStatus>(db, 'video_edit_jobs', activeEditStatuses),
     close: () => db.close(),
   };
 }
 
 function openTable<Row extends { id: string; createdAt: string; status: Status }, Status extends string>(
-  db: sqlite.DatabaseSync, table: 'jobs' | 'image_jobs', active: readonly Status[],
+  db: sqlite.DatabaseSync, table: 'jobs' | 'image_jobs' | 'video_edit_jobs', active: readonly Status[],
 ) {
   const byId = db.prepare('SELECT document FROM ' + table + ' WHERE id = ?');
   const all = db.prepare('SELECT document FROM ' + table + ' ORDER BY created_at DESC, rowid DESC');

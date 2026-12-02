@@ -8,45 +8,15 @@ import type { AppConfig, JobDetail, JobStatus, JobSummary, Resolution, VideoInfo
 import { studioTools } from '../shared/studio-tools.ts';
 import type { ToolPath } from '../shared/studio-tools.ts';
 import { ImageStudio } from './image-studio.tsx';
-import { api, JobBadge, shortDate, StudioHeader, useJobHistory, usePreviewFiles } from './studio-ui.tsx';
+import { VideoEditStudio } from './video-edit-studio.tsx';
+import { api, JobBadge, shortDate, StudioHeader, useJobHistory, usePreviewFiles, VideoCard, VideoPlaceholder as Placeholder } from './studio-ui.tsx';
 import './studio.css';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const money = (estimate: number) => dollars.format(estimate / 10_000);
 
-function ClipInfo({ info }: { info: VideoInfo }) {
-  return <span className="clip-info">{aspectLabel(info)} <span aria-hidden="true">·</span> {info.width} × {info.height} <span aria-hidden="true">·</span> {Number(info.seconds.toFixed(2))}s</span>;
-}
-
 function Status({ value }: { value: JobStatus }) {
   return <JobBadge status={value} label={statusLabels[value]} />;
-}
-
-function VideoCard({ title, info, action, children }: {
-  title: string;
-  info?: VideoInfo;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="video-card" aria-label={title}>
-      <div className="video-card-head">
-        <div><h2>{title}</h2>{info && <ClipInfo info={info} />}</div>
-        {action}
-      </div>
-      <div className="video-stage">{children}</div>
-    </section>
-  );
-}
-
-function Placeholder({ kind, children, action }: { kind: 'source' | 'result'; children: ReactNode; action?: ReactNode }) {
-  return (
-    <div className="placeholder">
-      <span className={'film-icon film-' + kind} aria-hidden="true">{kind === 'source' ? '＋' : '▷'}</span>
-      <div>{children}</div>
-      {action}
-    </div>
-  );
 }
 
 function RecastStudio() {
@@ -340,6 +310,7 @@ function LandingPage() {
 
 const toolPages: Record<ToolPath, () => ReactNode> = {
   '/recast': RecastStudio,
+  '/video-edit': VideoEditStudio,
   '/images': ImageStudio,
 };
 const { pathname } = window.location;

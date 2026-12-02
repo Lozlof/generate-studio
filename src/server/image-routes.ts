@@ -1,5 +1,5 @@
 import { rename } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { imageEstimate, imageLimits, imageRatios, imageReferenceIssue, imageSizeIssue, imageTiers, moderationLevels } from '../shared/images.ts';
 import type { ImageConfig, ImageDimensions, ImageJobDetail, ImageJobSummary, ImageSettings } from '../shared/images.ts';
@@ -7,7 +7,7 @@ import type { createImageWorker } from './image-worker.ts';
 import type { openJobFiles } from './job-files.ts';
 import { jobIdPattern } from './jobs.ts';
 import type { ImageJob, JobStore, StoredAsset } from './jobs.ts';
-import { InputError, inspectReference, writeBounded } from './media.ts';
+import { fileName, InputError, inspectReference, writeBounded } from './media.ts';
 
 function parseSettings(raw: string | undefined): ImageSettings {
   let settings: unknown;
@@ -70,9 +70,8 @@ async function ingest(request: FastifyRequest, directory: string) {
     if (issue) throw new InputError(issue);
     firstReference ??= { width: image.width, height: image.height };
     const file = prefix + '.' + image.extension;
-    const name = basename(part.filename.replaceAll('\\', '/')).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 180) || file;
     await rename(temporary, join(directory, file));
-    references.push({ name, file, contentType: image.contentType });
+    references.push({ name: fileName(part.filename, file), file, contentType: image.contentType });
   }
 
   if (!prompt?.trim() || Buffer.byteLength(prompt) > imageLimits.maxPromptBytes) {

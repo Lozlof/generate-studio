@@ -1,6 +1,6 @@
 # Generate Studio
 
-Generate Studio is a private local browser app for replacing a character, object, or garment in a prepared clip with Higgsfield Genjutsu Light Object Swap.
+Generate Studio is a local browser app for recasting footage with Higgsfield, editing video with Runway, and generating or editing images with Black Forest Labs.
 
 ## Setup
 
@@ -8,7 +8,7 @@ Use Node.js 24 LTS (24.15 or newer in the 24.x line) or Node.js 26 LTS (26.14 or
 
 1. Run npm ci in the project directory.
 2. Create an API credential in the [Higgsfield console](https://open.higgsfield.ai/api-keys). Create a local .env file with HF_KEY set to the complete copied credential. Omit the Authorization header's Key prefix from the value. You can also set HF_KEY in the server process environment. The app starts with history available when a key is missing.
-3. Run npm run build followed by npm start. Open the local studio and choose Recast (`/recast`) or Images (`/images`) from the tool grid. [Local studio](http://127.0.0.1:3000/)
+3. Run npm run build followed by npm start. Choose Recast (`/recast`), Video Edit (`/video-edit`), or Images (`/images`) from the tool grid. [Local studio](http://127.0.0.1:3000/)
 4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). The dev and production servers use the same API port and data directory.
 
 Enter credentials in the local environment. Keep .env, other secret files, and the data directory out of Git. The browser receives only a flag indicating whether a credential is configured.
@@ -22,6 +22,15 @@ Enter credentials in the local environment. Keep .env, other secret files, and t
 5. Preview the saved output or use Download. Pick an older run from Job history to see its source, references, prompt, and result.
 
 The studio displays the source and result at their measured display ratios. It uploads the source unchanged and saves the provider's output bytes unchanged, including the audio returned by Higgsfield. The estimate uses the source length rounded up to a whole second and public output rates of $0.0739, $0.1471, and $0.2936 per second at 480p, 720p, and 1080p respectively. Check the Higgsfield console for the actual charge. [Object Swap model and rates](https://open.higgsfield.ai/models/higgsfield/genjutsu-light/object-swap/v1.0/playground)
+
+## Edit a video with Aleph 2.0
+
+1. Create a key and add credits in your Runway Dev project. Set `RUNWAYML_API_SECRET` in the local `.env` and restart the server. [Runway Dev setup](https://docs.dev.runwayml.com/guides/setup/)
+2. Open **Video Edit** and upload an H.264 MP4 with AAC audio or no audio. Use a 2–30 second clip at up to 30 FPS and 200 MB. You can also download a finished Recast and upload its MP4 here.
+3. Describe what to change and what to keep. Optionally add up to five JPEG, PNG, or WebP edited stills, each from 512 bytes to 10 MiB. Match the source framing and enter the time of each still or select **Use playhead**.
+4. Review the estimate and select **Run edit**. Video Edit uses Runway Dev credits at $0.28 per second with a $0.56 minimum for MP4. Preview the result alongside the source and use **Download** to save a copy. [Runway pricing](https://dev.runway.com/pricing)
+
+Video Edit media is stored under `data/video-edit-jobs`, with history in `data/studio.sqlite`. **Resume** checks the saved Runway task or retries saving its result. If you see **Submission unconfirmed**, check the Runway Dev project before starting a new paid edit. [Runway output handling](https://docs.dev.runwayml.com/assets/outputs/)
 
 ## FLUX.3 Image
 

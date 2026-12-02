@@ -1,11 +1,13 @@
 import { createWriteStream } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { imageSizeFromFile } from 'image-size/fromFile';
 import { FilePathSource, Input, MP4 } from 'mediabunny';
 import { limits } from '../shared/recast.ts';
 import type { VideoInfo } from '../shared/recast.ts';
+import { editDurationIssue, editLimits } from '../shared/video-edit.ts';
 
 export class InputError extends Error {
   status: number;
@@ -14,6 +16,10 @@ export class InputError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+export function fileName(value: string, fallback: string) {
+  return basename(value.replaceAll('\\', '/')).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 180) || fallback;
 }
 
 export async function writeBounded(
@@ -36,13 +42,22 @@ export async function writeBounded(
   return bytes;
 }
 
-export async function inspectVideo(path: string, source: boolean): Promise<VideoInfo> {
+export function inspectVideo(path: string, source: boolean) {
+  return inspectMp4(path, source ? 'recast-source' : 'recast-result');
+}
+
+export function inspectEditVideo(path: string, source: boolean) {
+  return inspectMp4(path, source ? 'edit-source' : 'edit-result');
+}
+
+async function inspectMp4(path: string, use: 'recast-source' | 'recast-result' | 'edit-source' | 'edit-result'): Promise<VideoInfo> {
+  const source = use === 'recast-source' || use === 'edit-source';
   const input = new Input({ source: new FilePathSource(path), formats: [MP4] });
   try {
     const video = await input.getPrimaryVideoTrack();
     if (!video) throw new InputError('Choose an MP4 with a video track.');
-    if (source && await video.getCodec() !== 'avc') {
-      throw new InputError('Export the source as an H.264 MP4 and try again.');
+    if (use !== 'recast-result' && await video.getCodec() !== 'avc') {
+      throw new InputError(source ? 'Export the source as an H.264 MP4 and try again.' : 'Runway did not return an H.264 MP4.');
     }
     if (source) {
       for (const audio of await input.getAudioTracks()) {
@@ -60,13 +75,20 @@ export async function inspectVideo(path: string, source: boolean): Promise<Video
     if (!Number.isFinite(seconds) || seconds <= 0 || !Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
       throw new InputError('The MP4 has invalid duration or dimensions.');
     }
-    if (source) {
+    if (use === 'recast-source') {
       if (seconds < limits.minSeconds || seconds > limits.maxSeconds) {
         throw new InputError('Choose a clip from 4 to 15 seconds. Trim longer clips before uploading.');
       }
       const { averagePacketRate: fps } = await video.computePacketStats();
       if (!Number.isFinite(fps) || fps < limits.minSourceFps) {
         throw new InputError('Genjutsu Light requires at least ' + limits.minSourceFps + ' FPS. Export the source at 24 or 30 FPS.');
+      }
+    } else if (use === 'edit-source') {
+      const issue = editDurationIssue(seconds);
+      if (issue) throw new InputError(issue);
+      const { averagePacketRate: fps } = await video.computePacketStats();
+      if (!Number.isFinite(fps) || fps <= 0 || fps > editLimits.maxFps + 1e-6) {
+        throw new InputError('Aleph 2.0 accepts clips at up to 30 FPS.');
       }
     }
     return { seconds, width, height };
@@ -93,11 +115,12 @@ export async function inspectReference(path: string) {
 
 export async function saveOutput(
   body: ReadableStream<Uint8Array>, partial: string, destination: string, signal: AbortSignal,
+  inspect = (path: string) => inspectVideo(path, false),
 ) {
   try {
     await rm(partial, { force: true });
     await writeBounded(body, partial, 200 * 1024 * 1024, 'Output video', signal);
-    const info = await inspectVideo(partial, false);
+    const info = await inspect(partial);
     signal.throwIfAborted();
     await rename(partial, destination);
     return info;
