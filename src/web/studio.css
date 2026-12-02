@@ -127,6 +127,26 @@ textarea { width: 100%; min-height: 116px; resize: vertical; padding: 10px; back
 .delete-dialog h2 { font-size: 17px; }
 .delete-dialog p { margin-block: 8px 17px; color: var(--subtle); font-size: 14px; line-height: 1.5; }
 
+.content-page .workspace-heading { flex-direction: row; align-items: center; }
+.content-page > .banner, .content-page > .hint { margin-bottom: 12px; }
+.content-section + .content-section { margin-top: 28px; }
+.content-section h2 { font-size: 18px; margin-bottom: 12px; }
+.content-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 155px), 1fr)); gap: 12px; padding: 0; margin: 0; list-style: none; }
+.content-tile { min-width: 0; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.content-thumbnail { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 3; padding: 0; border: 0; background: #141419; overflow: hidden; cursor: zoom-in; }
+.content-thumbnail:focus-visible { outline-offset: -3px; }
+.content-thumbnail img, .content-thumbnail video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.content-play { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 7px 10px; background: #121018df; border-radius: 6px; color: #fff; }
+.content-pending { cursor: default; color: var(--warning); font-size: 13px; }
+.content-file-name { padding: 9px 9px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.content-tile-actions { min-height: 43px; display: flex; align-items: center; justify-content: space-between; padding: 5px 9px 8px; }
+.content-tile-actions .history-check { padding: 4px 4px 4px 0; }
+.content-preview { width: min(1100px, calc(100% - 24px)); max-height: 94vh; max-height: 94dvh; padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: inherit; background: var(--panel); }
+.content-preview::backdrop { background: #09090ce8; }
+.content-preview-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.content-preview-header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.content-preview > img, .content-preview > video { display: block; width: 100%; height: calc(94vh - 78px); height: calc(94dvh - 78px); object-fit: contain; }
+
 @media (max-width: 920px) {
   .workspace { grid-template-columns: minmax(0, 1fr) minmax(246px, 282px); gap: 13px; }
   .video-card-head { align-items: flex-start; flex-wrap: wrap; }

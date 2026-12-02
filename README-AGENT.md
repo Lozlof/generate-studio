@@ -8,7 +8,7 @@ Use Node.js 24 LTS (24.15 or newer in the 24.x line) or Node.js 26 LTS (26.14 or
 
 1. Run npm ci in the project directory.
 2. Create an API credential in the [Higgsfield console](https://open.higgsfield.ai/api-keys). Create a local .env file with HF_KEY set to the complete copied credential. Omit the Authorization header's Key prefix from the value. You can also set HF_KEY in the server process environment. The app starts with history available when a key is missing.
-3. Run npm run build followed by npm start. Choose Recast (`/recast`), Video Edit (`/video-edit`), or Images (`/images`) from the tool grid. [Local studio](http://127.0.0.1:3000/)
+3. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, or Video Edit. [Local studio](http://127.0.0.1:3000/)
 4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). The dev and production servers use the same API port and data directory.
 
 Enter credentials in the local environment. Keep .env, other secret files, and the data directory out of Git. The browser receives only a flag indicating whether a credential is configured.
@@ -40,7 +40,9 @@ Each **Generate image** click submits one request to BFL using your API balance.
 
 ## Recovery and storage
 
-The server listens on loopback. It keeps SQLite job history in data/studio.sqlite and the original files and saved outputs under data/jobs. Back up that directory with the server stopped to retain history and media together. It can grow as results accumulate.
+The server listens on loopback. Back up the entire `data` directory with the server stopped to retain job history, job media, and the Content library together.
+
+Content stores separate copies of accepted uploads and saved AI outputs under `data/content/uploads` and `data/content/artifacts`. On upgrade, the studio imports surviving job media once. Use Content to preview, download, or delete library copies. Use job history to delete a job and its copies. To remove the media from both places, delete it in Content and delete the job.
 
 - Closing the browser leaves the worker running. Restarting the server restores pending work and uses saved Higgsfield request IDs to check accepted jobs.
 - If polling or saving pauses, check the displayed issue and select Resume. Resume checks the existing request. Higgsfield may expire unsaved output URLs, so keep the server running until the download has been saved. [Higgsfield retention](https://docs.higgsfield.ai/docs/concepts/billing-and-retention.md)

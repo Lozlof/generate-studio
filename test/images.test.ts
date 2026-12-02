@@ -207,7 +207,7 @@ test('resumes an interrupted download and preserves the old Recast schema', asyn
   const original = new DatabaseSync(join(dataDirectory, 'studio.sqlite'));
   const recastId = randomUUID();
   const createdAt = new Date().toISOString();
-  original.exec('DROP TABLE image_jobs; PRAGMA user_version = 1');
+  original.exec('DROP TABLE image_jobs; DROP TABLE content_items; DROP TABLE content_import; PRAGMA user_version = 1');
   original.prepare('INSERT INTO jobs VALUES (?, ?, ?, ?)').run(recastId, createdAt, 'ready', JSON.stringify({
     id: recastId, createdAt, status: 'ready', source: { name: 'old.mp4', file: 'source.mp4', contentType: 'video/mp4' },
     sourceInfo: { seconds: 5, width: 480, height: 854 }, resolution: '480p', prompt: 'Old recast',

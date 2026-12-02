@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { JobBadge, shortDate } from './studio-ui.tsx';
-import type { JobDeletionResult } from './studio-ui.tsx';
+import { DeleteDialog, JobBadge, shortDate } from './studio-ui.tsx';
+import type { DeletionResult } from './studio-ui.tsx';
 
 export function JobHistory<Status extends string, Job extends { id: string; createdAt: string; status: Status }>({
   title, empty, jobs, selected, busy, activeStatuses, statusLabels, jobName, jobEstimate, onSelect, onDelete,
@@ -16,15 +16,13 @@ export function JobHistory<Status extends string, Job extends { id: string; crea
   jobName: (job: Job) => string;
   jobEstimate: (job: Job) => ReactNode;
   onSelect: (id: string) => void;
-  onDelete: (ids: string[]) => Promise<JobDeletionResult>;
+  onDelete: (ids: string[]) => Promise<DeletionResult>;
 }) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState('');
   const [issue, setIssue] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  const dialogLabel = useId();
-  const dialogDescription = useId();
   const selectedIds = jobs.filter(job => checked.has(job.id) && !activeStatuses.includes(job.status)).map(job => job.id);
   const blocked = busy || deleting;
 
@@ -98,14 +96,9 @@ export function JobHistory<Status extends string, Job extends { id: string; crea
       })}</ul> : <p className="empty-history">{empty}</p>}
       {notice && <p className="history-message hint" role="status">{notice}</p>}
       {issue && <p className="history-message banner" role="alert">{issue}</p>}
-      <dialog className="delete-dialog" ref={dialog} aria-labelledby={dialogLabel} aria-describedby={dialogDescription}>
-        <h2 id={dialogLabel}>Delete {selectedIds.length} {selectedIds.length === 1 ? 'job' : 'jobs'}?</h2>
-        <p id={dialogDescription}>This permanently removes the selected jobs and their saved uploads, artifacts, prompts, and settings from this studio.</p>
-        <div className="history-actions">
-          <button type="button" className="button" autoFocus onClick={() => dialog.current?.close()}>Cancel</button>
-          <button type="button" className="button delete-button" disabled={blocked || !selectedIds.length} onClick={confirmDeletion}>Delete</button>
-        </div>
-      </dialog>
+      <DeleteDialog dialog={dialog} title={`Delete ${selectedIds.length} ${selectedIds.length === 1 ? 'job' : 'jobs'}?`}
+        description="This permanently removes the selected jobs and their saved uploads, artifacts, prompts, and settings from job history."
+        disabled={blocked || !selectedIds.length} onConfirm={confirmDeletion} />
     </section>
   );
 }

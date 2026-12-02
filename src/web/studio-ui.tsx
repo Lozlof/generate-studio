@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { aspectLabel } from '../shared/recast.ts';
 import type { VideoInfo } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
@@ -35,7 +35,42 @@ export function usePreviewFiles(files: File[]) {
   return previews;
 }
 
-export type JobDeletionResult = { deleted: string[]; failures: string[] };
+export type DeletionResult = { deleted: string[]; failures: string[] };
+
+export async function deleteItems(path: string, ids: string[]): Promise<DeletionResult> {
+  const deleted: string[] = [];
+  const failures: string[] = [];
+  for (const id of ids) {
+    try {
+      await api<{ id: string }>(path + '/' + id, { method: 'DELETE' });
+      deleted.push(id);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : 'Deletion failed. Try again.');
+    }
+  }
+  return { deleted, failures };
+}
+
+export function DeleteDialog({ dialog, title, description, disabled, onConfirm }: {
+  dialog: RefObject<HTMLDialogElement | null>;
+  title: string;
+  description: string;
+  disabled: boolean;
+  onConfirm: () => void;
+}) {
+  const label = useId();
+  const descriptionId = useId();
+  return (
+    <dialog className="delete-dialog" ref={dialog} aria-labelledby={label} aria-describedby={descriptionId}>
+      <h2 id={label}>{title}</h2>
+      <p id={descriptionId}>{description}</p>
+      <div className="history-actions">
+        <button type="button" className="button" autoFocus onClick={() => dialog.current?.close()}>Cancel</button>
+        <button type="button" className="button delete-button" disabled={disabled} onClick={onConfirm}>Delete</button>
+      </div>
+    </dialog>
+  );
+}
 
 export function useJobHistory<Config, Summary extends { id: string; status: string }, Detail extends Summary>(prefix = '') {
   const [config, setConfig] = useState<Config>();
@@ -101,24 +136,15 @@ export function useJobHistory<Config, Summary extends { id: string; status: stri
     if (!id) setJob(undefined);
   }
 
-  async function deleteJobs(ids: string[]): Promise<JobDeletionResult> {
-    const deleted: string[] = [];
-    const failures: string[] = [];
-    for (const id of ids) {
-      try {
-        await api<{ id: string }>(prefix + 'jobs/' + id, { method: 'DELETE' });
-        deleted.push(id);
-      } catch (error) {
-        failures.push(error instanceof Error ? error.message : 'Could not delete the job. Try again.');
-      }
-    }
+  async function deleteJobs(ids: string[]): Promise<DeletionResult> {
+    const result = await deleteItems(prefix + 'jobs', ids);
     // Invalidate any poll already in flight before applying the deletion result.
     setRevision(++historyRevision.current);
-    const removed = new Set(deleted);
+    const removed = new Set(result.deleted);
     setJobs(value => value.filter(item => !removed.has(item.id)));
     setSelected(value => value && removed.has(value) ? undefined : value);
     setJob(value => value && removed.has(value.id) ? undefined : value);
-    return { deleted, failures };
+    return result;
   }
 
   return {

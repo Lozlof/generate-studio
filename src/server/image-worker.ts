@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { BflError } from './bfl.ts';
 import type { Bfl } from './bfl.ts';
 import { createJobRunner, realTiming } from './job-runner.ts';
+import type { SaveArtifact } from './content-library.ts';
 import type { ImageJob, JobStore } from './jobs.ts';
 import { inspectReference, writeBounded } from './media.ts';
 
@@ -11,7 +12,7 @@ const outputLimit = 100 * 1024 ** 2;
 
 export function createImageWorker(
   store: JobStore['images'], directoryFor: (id: string) => string, provider: Bfl,
-  report: (message: string) => void, timing = realTiming,
+  report: (message: string) => void, timing = realTiming, saveArtifact: SaveArtifact,
 ) {
   const runner = createJobRunner(store.next, processJob, report);
   const { signal } = runner;
@@ -43,6 +44,9 @@ export function createImageWorker(
   }
 
   async function poll(job: ImageJob, directory: string) {
+    const publish = (output: NonNullable<ImageJob['output']>) => saveArtifact(directory, output,
+      () => store.update(job, 'ready', { output, issue: undefined }),
+      issue => store.update(job, 'paused', { issue }));
     if (job.status === 'saving') {
       // The final file may already be present after an interrupted database update.
       for (const extension of ['jpg', 'png', 'webp']) {
@@ -52,7 +56,7 @@ export function createImageWorker(
         const output = await describeOutput(path, job).catch(() => undefined);
         if (output?.file !== file) continue;
         await rm(join(directory, 'result.part'), { force: true }).catch(() => {});
-        store.update(job, 'ready', { output, issue: undefined });
+        await publish(output);
         return;
       }
     }
@@ -104,7 +108,7 @@ export function createImageWorker(
           });
           return;
         }
-        store.update(job, 'ready', { output, issue: undefined });
+        await publish(output);
         return;
       }
 

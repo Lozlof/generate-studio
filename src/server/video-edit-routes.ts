@@ -5,7 +5,7 @@ import { defaultPublicFigureThreshold, editLimits, editPricing, estimateEdit, ke
 import type { EditConfig, EditJobDetail, EditJobSummary, PublicFigureThreshold } from '../shared/video-edit.ts';
 import { availableJob } from './job-files.ts';
 import type { openJobFiles } from './job-files.ts';
-import { jobIdPattern, outputFile } from './jobs.ts';
+import { jobIdPattern, videoOutputAsset } from './jobs.ts';
 import type { EditJob, JobStore, StoredAsset } from './jobs.ts';
 import { fileName, InputError, inspectEditVideo, inspectReference, writeBounded } from './media.ts';
 import type { createEditWorker } from './video-edit-worker.ts';
@@ -88,10 +88,6 @@ function summarize(job: EditJob): EditJobSummary {
   return { id, createdAt, sourceInfo, status, estimateCents, estimatedCredits, chargedCredits, sourceName: job.source.name };
 }
 
-function resultName(id: string) {
-  return 'edit-' + id.slice(0, 8) + '.mp4';
-}
-
 function describe(job: EditJob): EditJobDetail {
   const base = jobs + '/' + job.id + '/media/';
   return {
@@ -100,7 +96,7 @@ function describe(job: EditJob): EditJobDetail {
     source: { name: job.source.name, url: base + 'source' },
     keyframes: job.keyframes.map(({ name, seconds }, index) => ({ name, seconds, url: base + 'keyframe-' + (index + 1) })),
     output: job.status === 'ready' && job.outputInfo
-      ? { name: resultName(job.id), info: job.outputInfo, url: base + 'result', downloadUrl: base + 'result?download=1' }
+      ? { name: videoOutputAsset('edit', job.id).name, info: job.outputInfo, url: base + 'result', downloadUrl: base + 'result?download=1' }
       : undefined,
   };
 }
@@ -153,7 +149,7 @@ export function registerEditRoutes(
     let file: StoredAsset | undefined;
     if (asset === 'source') file = job.source;
     else if (asset === 'result' && job.status === 'ready') {
-      file = { name: resultName(job.id), file: outputFile, contentType: 'video/mp4' };
+      file = videoOutputAsset('edit', job.id);
       if (request.query.download === '1') reply.header('Content-Disposition', 'attachment; filename="' + file.name + '"');
     } else if (/^keyframe-[1-5]$/.test(asset)) file = job.keyframes[Number(asset.slice(-1)) - 1];
 

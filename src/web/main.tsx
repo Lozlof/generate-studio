@@ -7,6 +7,7 @@ import {
 import type { AppConfig, JobDetail, JobStatus, JobSummary, Resolution, VideoInfo } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
 import type { ToolPath } from '../shared/studio-tools.ts';
+import { ContentPage } from './content-page.tsx';
 import { ImageStudio } from './image-studio.tsx';
 import { JobHistory } from './job-history.tsx';
 import { VideoEditStudio } from './video-edit-studio.tsx';
@@ -297,6 +298,7 @@ function LandingPage() {
 }
 
 const toolPages: Record<ToolPath, () => ReactNode> = {
+  '/content': ContentPage,
   '/recast': RecastStudio,
   '/video-edit': VideoEditStudio,
   '/images': ImageStudio,

@@ -12,11 +12,11 @@ export async function openJobFiles<Job extends { status: string }>(
   root: string, jobsFolder: string, stagingFolder: string,
   store: {
     get: (id: string) => Job | undefined;
-    insert: (job: Job) => void;
     beginDeletion: (id: string) => 'missing' | 'active' | 'deleting';
     finishDeletion: (id: string) => void;
     pendingDeletions: () => string[];
   },
+  commit: (job: Job, directory: string) => Promise<void>,
 ) {
   const jobsDirectory = join(root, jobsFolder);
   const stagingDirectory = join(root, stagingFolder);
@@ -67,7 +67,7 @@ export async function openJobFiles<Job extends { status: string }>(
         await rm(directory, { recursive: true, force: true });
         await rename(temporary, directory);
         moved = true;
-        store.insert(job);
+        await commit(job, directory);
         return job;
       } catch (error) {
         await rm(moved ? directory : temporary, { recursive: true, force: true }).catch(() => {});

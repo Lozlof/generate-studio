@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { createJobRunner, realTiming } from './job-runner.ts';
 import { ProviderError } from './higgsfield.ts';
 import type { Higgsfield } from './higgsfield.ts';
-import { outputFile, outputPart } from './jobs.ts';
+import { outputFile, outputPart, videoOutputAsset } from './jobs.ts';
+import type { SaveArtifact } from './content-library.ts';
 import type { Job, JobStore } from './jobs.ts';
 import { inspectVideo, saveOutput } from './media.ts';
 
@@ -19,7 +20,7 @@ function explain(error: unknown, fallback: string) {
 export function createWorker(
   store: JobStore, root: string, provider: Higgsfield,
   report: (message: string) => void,
-  timing = realTiming,
+  timing = realTiming, saveArtifact: SaveArtifact,
 ) {
   const runner = createJobRunner(store.next, processJob, report);
   const { signal } = runner;
@@ -75,10 +76,13 @@ export function createWorker(
 
   async function track(job: Job, directory: string) {
     const destination = join(directory, outputFile);
+    const publish = (outputInfo: Awaited<ReturnType<typeof inspectVideo>>) => saveArtifact(directory, videoOutputAsset('recast', job.id),
+      () => store.update(job, 'ready', { outputInfo, issue: undefined }),
+      issue => store.update(job, 'paused', { issue }));
     if (job.providerComplete && await stat(destination).then(info => info.isFile(), () => false)) {
       const info = await inspectVideo(destination, false).catch(() => undefined);
       if (info) {
-        store.update(job, 'ready', { outputInfo: info, issue: undefined });
+        await publish(info);
         return;
       }
     }
@@ -131,7 +135,7 @@ export function createWorker(
           store.update(job, 'paused', { issue: 'Higgsfield finished the run, but the video could not be saved. Check available disk space and select Resume.' });
           return;
         }
-        store.update(job, 'ready', { outputInfo: info, issue: undefined });
+        await publish(info);
         return;
       }
       if (result.status === 'failed' || result.status === 'nsfw' || result.status === 'canceled') {

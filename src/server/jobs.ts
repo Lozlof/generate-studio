@@ -7,6 +7,7 @@ import { activeImageStatuses } from '../shared/images.ts';
 import type { ImageDimensions, ImageJobStatus, ImageJobSummary } from '../shared/images.ts';
 import { activeEditStatuses } from '../shared/video-edit.ts';
 import type { EditJobSummary, EditStatus, PublicFigureThreshold } from '../shared/video-edit.ts';
+import { openContentCatalog } from './content-catalog.ts';
 
 export type StoredAsset = { name: string; file: string; contentType: string };
 
@@ -47,6 +48,10 @@ export const jobIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 export const outputFile = 'result.mp4';
 export const outputPart = 'result.part';
 
+export function videoOutputAsset(tool: 'recast' | 'edit', id: string): StoredAsset {
+  return { name: tool + '-' + id.slice(0, 8) + '.mp4', file: outputFile, contentType: 'video/mp4' };
+}
+
 // Node 24 exports DatabaseSync. Node 26 also exports its new name, Database.
 const Database = (sqlite as typeof sqlite & { Database?: typeof sqlite.DatabaseSync }).Database
   ?? sqlite.DatabaseSync;
@@ -55,17 +60,21 @@ export function openJobs(root: string) {
   const db = new Database(join(root, 'studio.sqlite'), { timeout: 2500 });
   db.exec('PRAGMA journal_mode = WAL');
   const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  if (version > 3) {
+  if (version > 4) {
     db.close();
     throw new Error('The local database requires a newer version of Generate Studio.');
   }
-  if (version < 3) {
+  if (version < 4) {
     db.exec([
       'BEGIN IMMEDIATE;',
       'CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
       'CREATE TABLE IF NOT EXISTS image_jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
       'CREATE TABLE IF NOT EXISTS video_edit_jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, status TEXT NOT NULL, document TEXT NOT NULL) STRICT;',
-      'PRAGMA user_version = 3;',
+      'CREATE TABLE IF NOT EXISTS content_items (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, content_type TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL, file TEXT NOT NULL) STRICT;',
+      'CREATE TABLE IF NOT EXISTS content_import (id INTEGER PRIMARY KEY CHECK (id = 1), cursor TEXT NOT NULL) STRICT;',
+      `INSERT OR IGNORE INTO content_import VALUES (1, CASE WHEN EXISTS (SELECT 1 FROM jobs)
+        OR EXISTS (SELECT 1 FROM image_jobs) OR EXISTS (SELECT 1 FROM video_edit_jobs) THEN '' ELSE 'done' END);`,
+      'PRAGMA user_version = 4;',
       'COMMIT;',
     ].join('\n'));
   }
@@ -73,6 +82,7 @@ export function openJobs(root: string) {
     ...openTable<Job, JobStatus>(db, 'jobs', activeStatuses),
     images: openTable<ImageJob, ImageJobStatus>(db, 'image_jobs', activeImageStatuses),
     edits: openTable<EditJob, EditStatus>(db, 'video_edit_jobs', activeEditStatuses),
+    content: openContentCatalog(db),
     close: () => db.close(),
   };
 }
@@ -134,7 +144,7 @@ export function describe(job: Job): JobDetail {
     source: { name: job.source.name, url: base + 'source' },
     references: job.references.map((item, index) => ({ name: item.name, url: base + 'reference-' + (index + 1) })),
     output: job.status === 'ready' && job.outputInfo
-      ? { name: 'recast-' + job.id.slice(0, 8) + '.mp4', url: result, downloadUrl: result + '?download=1', info: job.outputInfo }
+      ? { name: videoOutputAsset('recast', job.id).name, url: result, downloadUrl: result + '?download=1', info: job.outputInfo }
       : undefined,
     issue: job.issue,
     requestId: job.requestId,

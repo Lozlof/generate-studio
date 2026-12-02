@@ -9,10 +9,11 @@ import type { AppConfig, Resolution } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
 import { createHiggsfield } from './higgsfield.ts';
 import { createBfl } from './bfl.ts';
+import { editUploads, openContentLibrary, recastUploads } from './content-library.ts';
 import { registerImageRoutes } from './image-routes.ts';
 import { createImageWorker } from './image-worker.ts';
 import { availableJob, openJobFiles } from './job-files.ts';
-import { describe, jobIdPattern, openJobs, outputFile, summarize } from './jobs.ts';
+import { describe, jobIdPattern, openJobs, summarize, videoOutputAsset } from './jobs.ts';
 import type { EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
 import { fileName, InputError, inspectReference, inspectVideo, writeBounded } from './media.ts';
 import { createRunway } from './runway.ts';
@@ -105,18 +106,22 @@ export async function createApp(options: Options) {
     requestTimeout: 180_000,
   });
   const store = openJobs(dataDirectory);
-  const files = await openJobFiles<Job>(dataDirectory, 'jobs', 'staging', store);
-  const imageFiles = await openJobFiles<ImageJob>(dataDirectory, 'image-jobs', 'image-staging', store.images);
-  const editFiles = await openJobFiles<EditJob>(dataDirectory, 'video-edit-jobs', 'video-edit-staging', store.edits);
+  const content = await openContentLibrary(dataDirectory, store.content);
+  const files = await openJobFiles<Job>(dataDirectory, 'jobs', 'staging', store,
+    (job, directory) => content.saveUploads(directory, recastUploads(job), () => store.insert(job)));
+  const imageFiles = await openJobFiles<ImageJob>(dataDirectory, 'image-jobs', 'image-staging', store.images,
+    (job, directory) => content.saveUploads(directory, job.references, () => store.images.insert(job)));
+  const editFiles = await openJobFiles<EditJob>(dataDirectory, 'video-edit-jobs', 'video-edit-staging', store.edits,
+    (job, directory) => content.saveUploads(directory, editUploads(job), () => store.edits.insert(job)));
   const report = (message: string) => app.log.error(message);
   const worker = credential
-    ? createWorker(store, dataDirectory, createHiggsfield(credential, options.transport), report, options.timing)
+    ? createWorker(store, dataDirectory, createHiggsfield(credential, options.transport), report, options.timing, content.saveArtifact)
     : undefined;
   const imageWorker = bflCredential
-    ? createImageWorker(store.images, imageFiles.directory, createBfl(bflCredential, options.bflTransport), report, options.timing)
+    ? createImageWorker(store.images, imageFiles.directory, createBfl(bflCredential, options.bflTransport), report, options.timing, content.saveArtifact)
     : undefined;
   const editWorker = runwayCredential
-    ? createEditWorker(store.edits, editFiles.directory, createRunway(runwayCredential, options.runwayTransport), report, options.timing)
+    ? createEditWorker(store.edits, editFiles.directory, createRunway(runwayCredential, options.runwayTransport), report, options.timing, content.saveArtifact)
     : undefined;
   const allowedOrigins = new Set([options.origin, ...(options.devOrigin ? [options.devOrigin] : [])]);
   const allowedHosts = new Set([...allowedOrigins].map(origin => new URL(origin).host));
@@ -132,8 +137,11 @@ export async function createApp(options: Options) {
     if (!allowedHosts.has(request.headers.host ?? '')) {
       return reply.code(403).send({ error: 'Open the studio using its local address.' });
     }
-    if (request.method !== 'GET' && request.method !== 'HEAD' && !allowedOrigins.has(request.headers.origin ?? '')) {
-      return reply.code(403).send({ error: 'This action must come from the local studio.' });
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      if (!allowedOrigins.has(request.headers.origin ?? '')) {
+        return reply.code(403).send({ error: 'This action must come from the local studio.' });
+      }
+      if (/^\/api\/(?:images\/|video-edit\/)?jobs(?:\/|$)/.test(request.routeOptions.url ?? '')) content.requireImported();
     }
   });
 
@@ -158,6 +166,7 @@ export async function createApp(options: Options) {
   }
   registerImageRoutes(app, store.images, imageFiles, imageWorker);
   registerEditRoutes(app, store.edits, editFiles, editWorker);
+  content.registerRoutes(app);
 
   app.get('/api/config', (): AppConfig => ({
     configured: Boolean(credential), limits, rates: listRates, resolutions,
@@ -210,7 +219,7 @@ export async function createApp(options: Options) {
       let file: StoredAsset | undefined;
       if (asset === 'source') file = job.source;
       else if (asset === 'result' && job.status === 'ready') {
-        file = { name: 'recast-' + job.id.slice(0, 8) + '.mp4', file: outputFile, contentType: 'video/mp4' };
+      file = videoOutputAsset('recast', job.id);
         if (request.query.download === '1') reply.header('Content-Disposition', 'attachment; filename="' + file.name + '"');
       } else if (/^reference-[1-8]$/.test(asset)) file = job.references[Number(asset.slice(-1)) - 1];
 
@@ -228,7 +237,13 @@ export async function createApp(options: Options) {
     app, store, worker, imageWorker, editWorker,
     async recover() {
       // Called after the listener has claimed the loopback port.
-      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover()]);
+      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover(), content.recover()]);
+      try {
+        await content.importJobs(store);
+      } catch {
+        report('Content import could not finish. Check available storage and restart the studio.');
+        return;
+      }
       worker?.start();
       imageWorker?.start();
       editWorker?.start();

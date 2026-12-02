@@ -1,7 +1,8 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createJobRunner, realTiming } from './job-runner.ts';
-import { outputFile, outputPart } from './jobs.ts';
+import type { SaveArtifact } from './content-library.ts';
+import { outputFile, outputPart, videoOutputAsset } from './jobs.ts';
 import type { EditJob, JobStore, StoredAsset } from './jobs.ts';
 import { InputError, inspectEditVideo, saveOutput } from './media.ts';
 import { RunwayError } from './runway.ts';
@@ -24,7 +25,7 @@ function issueFor(error: unknown, fallback: string) {
 
 export function createEditWorker(
   store: JobStore['edits'], directoryFor: (id: string) => string, provider: Runway,
-  report: (message: string) => void, timing = realTiming,
+  report: (message: string) => void, timing = realTiming, saveArtifact: SaveArtifact,
 ) {
   const runner = createJobRunner(store.next, processJob, report);
   const { signal } = runner;
@@ -45,10 +46,13 @@ export function createEditWorker(
 
   async function track(job: EditJob, directory: string, taskId: string) {
     const destination = join(directory, outputFile);
+    const publish = (outputInfo: Awaited<ReturnType<typeof inspectResult>>) => saveArtifact(directory, videoOutputAsset('edit', job.id),
+      () => store.update(job, 'ready', { outputInfo, issue: undefined }),
+      issue => store.update(job, 'paused', { issue }));
     if (job.providerComplete && await stat(destination).then(info => info.isFile(), () => false)) {
       const outputInfo = await inspectResult(destination).catch(() => undefined);
       if (outputInfo) {
-        store.update(job, 'ready', { outputInfo, issue: undefined });
+        await publish(outputInfo);
         return;
       }
     }
@@ -110,7 +114,7 @@ export function createEditWorker(
             : 'Could not save the edited video. Check available storage and select Resume.' });
           return;
         }
-        store.update(job, 'ready', { outputInfo, issue: undefined });
+        await publish(outputInfo);
         return;
       }
       store.update(job, task.status, { issue: task.issue, chargedCredits: task.chargedCredits });

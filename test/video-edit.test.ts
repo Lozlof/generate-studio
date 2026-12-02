@@ -258,10 +258,10 @@ test('migrates an existing Recast and Images database without losing either hist
   studio.store.images.insert({ id, createdAt, status: 'ready', prompt: 'Old image', settings: imageDefaults, references: [] });
   await close();
   using original = new DatabaseSync(join(root, 'studio.sqlite'));
-  original.exec('DROP TABLE video_edit_jobs; PRAGMA user_version = 2');
+  original.exec('DROP TABLE video_edit_jobs; DROP TABLE content_items; DROP TABLE content_import; PRAGMA user_version = 2');
   const reopened = await start();
   assert.equal(reopened.store.get(id)?.prompt, 'Old recast');
   assert.equal(reopened.store.images.get(id)?.prompt, 'Old image');
   assert.deepEqual(reopened.store.edits.list(), []);
-  assert.equal(original.prepare('PRAGMA user_version').get()?.user_version, 3);
+  assert.equal(original.prepare('PRAGMA user_version').get()?.user_version, 4);
 });
