@@ -33,6 +33,7 @@ export const editStatusLabels = {
   queued: 'Queued at Runway', processing: 'Editing', saving: 'Saving result', ready: 'Ready',
   failed: 'Failed', moderated: 'Moderation rejected', canceled: 'Canceled',
   paused: 'Needs attention', unconfirmed: 'Submission unconfirmed',
+  deleting: 'Deletion pending',
 } as const;
 
 export type EditStatus = keyof typeof editStatusLabels;

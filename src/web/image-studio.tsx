@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
-  imageDefaults, imageEstimate, imageLimits, imageRatios, imageReferenceIssue, imageSizeIssue,
+  activeImageStatuses, imageDefaults, imageEstimate, imageLimits, imageRatios, imageReferenceIssue, imageSizeIssue,
   imageStatusLabels, imageTiers, moderationLevels,
 } from '../shared/images.ts';
 import type {
@@ -9,7 +9,8 @@ import type {
   ImageSettings, ImageSize,
 } from '../shared/images.ts';
 import { imageTypes } from '../shared/recast.ts';
-import { api, JobBadge, shortDate, StudioHeader, useJobHistory, usePreviewFiles } from './studio-ui.tsx';
+import { JobHistory } from './job-history.tsx';
+import { api, JobBadge, StudioHeader, useJobHistory, usePreviewFiles } from './studio-ui.tsx';
 
 const dollars = new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 3,
@@ -72,7 +73,7 @@ function ImageDetails({ job, configured, sending, resume }: {
 }
 
 export function ImageStudio() {
-  const { config, networkIssue, jobs, selected, select, showDetail, selectedJob } =
+  const { config, networkIssue, jobs, selected, select, showDetail, selectedJob, deleteJobs } =
     useJobHistory<ImageConfig, ImageJobSummary, ImageJobDetail>('images/');
   const [prompt, setPrompt] = useState('');
   const [references, setReferences] = useState<File[]>([]);
@@ -226,19 +227,11 @@ export function ImageStudio() {
                 )}
               </div>
             </section>
-            <section className="history" aria-label="Image history">
-              <div className="history-heading"><h2>Image history</h2><span>{jobs.length} {jobs.length === 1 ? 'run' : 'runs'}</span></div>
-              {jobs.length ? <ul>{jobs.map(job => (
-                <li key={job.id}>
-                  <button className="history-row" type="button" disabled={sending} aria-pressed={selected === job.id} onClick={() => chooseJob(job.id)}>
-                    <span className="history-file"><strong>{job.prompt.trim()}</strong><small>{shortDate.format(new Date(job.createdAt))}</small></span>
-                    <span className="history-estimate">{job.settledCredits !== undefined
-                      ? job.settledCredits + ' credits' : job.estimate !== undefined ? money(job.estimate) : ''}</span>
-                    <ImageStatus value={job.status} />
-                  </button>
-                </li>
-              ))}</ul> : <p className="empty-history">Your image runs will appear here.</p>}
-            </section>
+            <JobHistory title="Image history" empty="Your image runs will appear here." jobs={jobs} selected={selected}
+              busy={sending} activeStatuses={activeImageStatuses} statusLabels={imageStatusLabels} jobName={job => job.prompt.trim()}
+              jobEstimate={job => job.settledCredits !== undefined
+                ? job.settledCredits + ' credits' : job.estimate !== undefined ? money(job.estimate) : ''}
+              onDelete={deleteJobs} onSelect={chooseJob} />
           </div>
 
           <aside className="inspector" aria-label={selected ? 'Image job details' : 'Image settings'}>

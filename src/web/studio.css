@@ -100,18 +100,32 @@ textarea { width: 100%; min-height: 116px; resize: vertical; padding: 10px; back
 .workspace-heading + .banner { margin-bottom: 12px; }
 
 .history-heading { padding: 12px 15px; }
+.history-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; }
 .empty-history { padding: 12px 15px 17px; color: var(--subtle); font-size: 13px; border-top: 1px solid var(--line); }
 .history ul { padding: 0; margin: 0; list-style: none; }
-.history-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(108px, auto); gap: 12px; align-items: center; text-align: left; width: 100%; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+.history-entry { display: grid; grid-template-columns: 36px minmax(0, 1fr); border-top: 1px solid var(--line); }
+.history-check { display: grid; place-items: center; padding-inline-start: 6px; }
+.history-check input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.history-check input:disabled { cursor: default; }
+.history-check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.history-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(108px, auto); gap: 12px; align-items: center; text-align: left; width: 100%; padding: 10px 14px 10px 4px; border: 0; background: transparent; color: inherit; cursor: pointer; }
 .history-row:focus-visible { outline-offset: -3px; }
-.history-row:hover, .history-row[aria-pressed="true"] { background: #2d2839; }
+.history-entry:has(.history-row[aria-pressed="true"]), .history-row:hover:not(:disabled) { background: #2d2839; }
+.history-row:disabled { cursor: default; }
 .history-file { display: grid; gap: 3px; min-width: 0; }
 .history-file strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .history-file small, .history-estimate { color: var(--subtle); font-size: 11px; }
 .status { display: inline-flex; gap: 5px; align-items: center; color: #d9ccff; font-size: 11px; line-height: 1.25; }
 .status > span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .status-ready { color: #a9dcbc; }
-.status-failed, .status-moderated, .status-paused, .status-unconfirmed, .status-canceled { color: var(--warning); }
+.status-failed, .status-moderated, .status-paused, .status-unconfirmed, .status-canceled, .status-deleting { color: var(--warning); }
+.history-message { margin: 8px 14px 12px; }
+.delete-button { color: #ffb9b9; border-color: #68424c; background: #33232b; }
+.delete-button:hover:not(:disabled) { background: #4a2932; }
+.delete-dialog { width: min(400px, calc(100% - 32px)); padding: 19px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: inherit; }
+.delete-dialog::backdrop { background: #09090cc9; }
+.delete-dialog h2 { font-size: 17px; }
+.delete-dialog p { margin-block: 8px 17px; color: var(--subtle); font-size: 14px; line-height: 1.5; }
 
 @media (max-width: 920px) {
   .workspace { grid-template-columns: minmax(0, 1fr) minmax(246px, 282px); gap: 13px; }

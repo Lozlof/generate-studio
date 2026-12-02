@@ -87,6 +87,8 @@ function openTable<Row extends { id: string; createdAt: string; status: Status }
   );
   const insert = db.prepare('INSERT INTO ' + table + ' (id, created_at, status, document) VALUES (?, ?, ?, ?)');
   const update = db.prepare('UPDATE ' + table + ' SET status = ?, document = ? WHERE id = ?');
+  const deleting = db.prepare("SELECT id FROM " + table + " WHERE status = 'deleting'");
+  const remove = db.prepare("DELETE FROM " + table + " WHERE id = ? AND status = 'deleting'");
 
   function decode(row: Record<string, unknown> | undefined): Row | undefined {
     return row ? JSON.parse(String(row.document)) as Row : undefined;
@@ -96,6 +98,15 @@ function openTable<Row extends { id: string; createdAt: string; status: Status }
     get: (id: string) => decode(byId.get(id)),
     list: () => all.all().map(row => decode(row)!),
     next: () => decode(next.get(...active)),
+    pendingDeletions: () => deleting.all().map(({ id }) => String(id)),
+    beginDeletion(id: string) {
+      const job = decode(byId.get(id));
+      if (!job) return 'missing';
+      if (active.includes(job.status)) return 'active';
+      if (job.status !== 'deleting') update.run('deleting', JSON.stringify({ ...job, status: 'deleting' }), id);
+      return 'deleting';
+    },
+    finishDeletion(id: string) { remove.run(id); },
     insert(job: Row) {
       insert.run(job.id, job.createdAt, job.status, JSON.stringify(job));
     },

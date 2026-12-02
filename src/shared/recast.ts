@@ -47,6 +47,7 @@ export const statusLabels = {
   canceled: 'Canceled',
   paused: 'Needs attention',
   unconfirmed: 'Submission unconfirmed',
+  deleting: 'Deletion pending',
 } as const;
 
 export type JobStatus = keyof typeof statusLabels;

@@ -8,8 +8,9 @@ import type { AppConfig, JobDetail, JobStatus, JobSummary, Resolution, VideoInfo
 import { studioTools } from '../shared/studio-tools.ts';
 import type { ToolPath } from '../shared/studio-tools.ts';
 import { ImageStudio } from './image-studio.tsx';
+import { JobHistory } from './job-history.tsx';
 import { VideoEditStudio } from './video-edit-studio.tsx';
-import { api, JobBadge, shortDate, StudioHeader, useJobHistory, usePreviewFiles, VideoCard, VideoPlaceholder as Placeholder } from './studio-ui.tsx';
+import { api, JobBadge, StudioHeader, useJobHistory, usePreviewFiles, VideoCard, VideoPlaceholder as Placeholder } from './studio-ui.tsx';
 import './studio.css';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -20,7 +21,7 @@ function Status({ value }: { value: JobStatus }) {
 }
 
 function RecastStudio() {
-  const { config, networkIssue, jobs, selected, select, showDetail, selectedJob } = useJobHistory<AppConfig, JobSummary, JobDetail>();
+  const { config, networkIssue, jobs, selected, select, showDetail, selectedJob, deleteJobs } = useJobHistory<AppConfig, JobSummary, JobDetail>();
   const [source, setSource] = useState<File[]>([]);
   const [sourceInfo, setSourceInfo] = useState<VideoInfo>();
   const [sourceIssue, setSourceIssue] = useState('');
@@ -186,23 +187,10 @@ function RecastStudio() {
             {(sourceIssue || durationIssue) && !watchingJob && <p className="banner" role="alert">{sourceIssue || durationIssue}</p>}
             {ratioChanged && <p className="banner">Higgsfield returned {aspectLabel(selectedJob.output!.info)} from a {aspectLabel(selectedJob.sourceInfo)} source. The download keeps the returned framing.</p>}
 
-            <section className="history" aria-label="Job history">
-              <div className="history-heading"><h2>Job history</h2><span>{jobs.length} {jobs.length === 1 ? 'run' : 'runs'}</span></div>
-              {jobs.length === 0
-                ? <p className="empty-history">Your generations will appear here.</p>
-                : <ul>{jobs.map(item => (
-                    <li key={item.id}>
-                      <button type="button" className="history-row" disabled={sending} aria-pressed={selected === item.id} onClick={() => {
-                        select(item.id);
-                        setActionIssue('');
-                      }}>
-                        <span className="history-file"><strong>{item.sourceName}</strong><small>{shortDate.format(new Date(item.createdAt))}</small></span>
-                        <span className="history-estimate">{item.resolution} <span aria-hidden="true">·</span> ≈{money(item.estimate)}</span>
-                        <Status value={item.status} />
-                      </button>
-                    </li>
-                  ))}</ul>}
-            </section>
+            <JobHistory title="Job history" empty="Your generations will appear here." jobs={jobs} selected={selected}
+              busy={sending} activeStatuses={activeStatuses} statusLabels={statusLabels} jobName={job => job.sourceName}
+              jobEstimate={job => <>{job.resolution} <span aria-hidden="true">·</span> ≈{money(job.estimate)}</>}
+              onDelete={deleteJobs} onSelect={id => { select(id); setActionIssue(''); }} />
           </div>
 
           <aside className="inspector" aria-label={watchingJob ? 'Job details' : 'Recast settings'}>

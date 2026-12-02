@@ -84,6 +84,7 @@ export const imageStatusLabels = {
   moderated: 'Moderation rejected',
   paused: 'Needs attention',
   unconfirmed: 'Submission unconfirmed',
+  deleting: 'Deletion pending',
 } as const;
 export type ImageJobStatus = keyof typeof imageStatusLabels;
 export const activeImageStatuses: readonly ImageJobStatus[] = [

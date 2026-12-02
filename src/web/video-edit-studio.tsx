@@ -7,7 +7,8 @@ import {
   estimateEdit, keyframeTimeIssue, publicFigureThresholdLabels,
 } from '../shared/video-edit.ts';
 import type { EditConfig, EditJobDetail, EditJobSummary, EditStatus, PublicFigureThreshold } from '../shared/video-edit.ts';
-import { api, JobBadge, shortDate, StudioHeader, useJobHistory, usePreviewFiles, VideoCard, VideoPlaceholder } from './studio-ui.tsx';
+import { JobHistory } from './job-history.tsx';
+import { api, JobBadge, StudioHeader, useJobHistory, usePreviewFiles, VideoCard, VideoPlaceholder } from './studio-ui.tsx';
 
 const prefix = 'video-edit/';
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -86,7 +87,7 @@ function EditDetails({ job, configured, sending, issue, resume }: {
 }
 
 export function VideoEditStudio() {
-  const { config, networkIssue, jobs, selected, select, showDetail, selectedJob } = useJobHistory<EditConfig, EditJobSummary, EditJobDetail>(prefix);
+  const { config, networkIssue, jobs, selected, select, showDetail, selectedJob, deleteJobs } = useJobHistory<EditConfig, EditJobSummary, EditJobDetail>(prefix);
   const [source, setSource] = useState<File[]>([]);
   const [sourceInfo, setSourceInfo] = useState<VideoInfo>();
   const [sourceIssue, setSourceIssue] = useState('');
@@ -255,22 +256,10 @@ export function VideoEditStudio() {
               </VideoCard>
             </div>
             {!watchingJob && (sourceIssue || durationIssue) && <p className="banner" role="alert">{sourceIssue || durationIssue}</p>}
-            <section className="history" aria-label="Job history">
-              <div className="history-heading"><h2>Job history</h2><span>{jobs.length} {jobs.length === 1 ? 'run' : 'runs'}</span></div>
-              {jobs.length === 0 ? <p className="empty-history">Your edits will appear here.</p>
-                : <ul>{jobs.map(job => (
-                  <li key={job.id}>
-                    <button type="button" className="history-row" disabled={sending} aria-pressed={selected === job.id} onClick={() => {
-                      select(job.id);
-                      setIssue('');
-                    }}>
-                      <span className="history-file"><strong>{job.sourceName}</strong><small>{shortDate.format(new Date(job.createdAt))}</small></span>
-                      <span className="history-estimate">{job.chargedCredits === undefined ? '≈' + money(job.estimatedCredits ?? job.estimateCents) : money(job.chargedCredits)}</span>
-                      <Status value={job.status} />
-                    </button>
-                  </li>
-                ))}</ul>}
-            </section>
+            <JobHistory title="Job history" empty="Your edits will appear here." jobs={jobs} selected={selected}
+              busy={sending} activeStatuses={activeEditStatuses} statusLabels={editStatusLabels} jobName={job => job.sourceName}
+              jobEstimate={job => job.chargedCredits === undefined ? '≈' + money(job.estimatedCredits ?? job.estimateCents) : money(job.chargedCredits)}
+              onDelete={deleteJobs} onSelect={id => { select(id); setIssue(''); }} />
           </div>
           <aside className="inspector" aria-label={watchingJob ? 'Job details' : 'Video Edit settings'}>
             {watchingJob ? selectedJob

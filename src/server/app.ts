@@ -11,7 +11,7 @@ import { createHiggsfield } from './higgsfield.ts';
 import { createBfl } from './bfl.ts';
 import { registerImageRoutes } from './image-routes.ts';
 import { createImageWorker } from './image-worker.ts';
-import { openJobFiles } from './job-files.ts';
+import { availableJob, openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, outputFile, summarize } from './jobs.ts';
 import type { EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
 import { fileName, InputError, inspectReference, inspectVideo, writeBounded } from './media.ts';
@@ -169,16 +169,17 @@ export async function createApp(options: Options) {
     if (!jobIdPattern.test(id)) throw new InputError('Invalid job ID.');
     const job = store.get(id.toLowerCase());
     if (!job) throw new InputError('Job not found.', 404);
-    return job;
+    return availableJob(job);
   }
 
   app.get<JobParams>('/api/jobs/:id', request => describe(getJob(request.params.id)));
+  app.delete<JobParams>('/api/jobs/:id', request => files.remove(request.params.id));
 
   app.put<JobParams>('/api/jobs/:id', async (request, reply) => {
     const id = request.params.id.toLowerCase();
     if (!jobIdPattern.test(id)) throw new InputError('Invalid job ID.');
     const existing = store.get(id);
-    if (existing) return reply.code(202).send(describe(existing));
+    if (existing) return reply.code(202).send(describe(availableJob(existing)));
     if (!worker) throw new InputError('Set HF_KEY on the server and restart the studio.', 503);
     if (!request.isMultipart()) throw new InputError('Select local files to generate a video.', 415);
     const job = await files.create(id, async directory => {

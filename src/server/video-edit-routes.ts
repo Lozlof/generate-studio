@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { defaultPublicFigureThreshold, editLimits, editPricing, estimateEdit, keyframeTimeIssue } from '../shared/video-edit.ts';
 import type { EditConfig, EditJobDetail, EditJobSummary, PublicFigureThreshold } from '../shared/video-edit.ts';
+import { availableJob } from './job-files.ts';
 import type { openJobFiles } from './job-files.ts';
 import { jobIdPattern, outputFile } from './jobs.ts';
 import type { EditJob, JobStore, StoredAsset } from './jobs.ts';
@@ -115,18 +116,19 @@ export function registerEditRoutes(
     if (!jobIdPattern.test(id)) throw new InputError('Invalid job ID.');
     const job = store.get(id.toLowerCase());
     if (!job) throw new InputError('Job not found.', 404);
-    return job;
+    return availableJob(job);
   }
 
   app.get('/api/video-edit/config', (): EditConfig => ({ configured: Boolean(worker), limits: editLimits, pricing: editPricing }));
   app.get(jobs, () => store.list().map(summarize));
   app.get<JobParams>(jobs + '/:id', request => describe(getJob(request.params.id)));
+  app.delete<JobParams>(jobs + '/:id', request => files.remove(request.params.id));
 
   app.put<JobParams>(jobs + '/:id', async (request, reply) => {
     const id = request.params.id.toLowerCase();
     if (!jobIdPattern.test(id)) throw new InputError('Invalid job ID.');
     const existing = store.get(id);
-    if (existing) return reply.code(202).send(describe(existing));
+    if (existing) return reply.code(202).send(describe(availableJob(existing)));
     if (!worker) throw new InputError(missingCredential, 503);
     if (!request.isMultipart()) throw new InputError('Select a local video to edit.', 415);
     const job = await files.create(id, async directory => ({

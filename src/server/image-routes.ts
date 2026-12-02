@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { imageEstimate, imageLimits, imageRatios, imageReferenceIssue, imageSizeIssue, imageTiers, moderationLevels } from '../shared/images.ts';
 import type { ImageConfig, ImageDimensions, ImageJobDetail, ImageJobSummary, ImageSettings } from '../shared/images.ts';
 import type { createImageWorker } from './image-worker.ts';
+import { availableJob } from './job-files.ts';
 import type { openJobFiles } from './job-files.ts';
 import { jobIdPattern } from './jobs.ts';
 import type { ImageJob, JobStore, StoredAsset } from './jobs.ts';
@@ -113,18 +114,19 @@ export function registerImageRoutes(
     if (!jobIdPattern.test(id)) throw new InputError('Invalid job ID.');
     const job = store.get(id.toLowerCase());
     if (!job) throw new InputError('Image job not found.', 404);
-    return job;
+    return availableJob(job);
   }
 
   app.get('/api/images/config', (): ImageConfig => ({ configured: Boolean(worker) }));
   app.get(jobs, () => store.list().map(summarize));
   app.get<JobParams>(jobs + '/:id', request => describe(getJob(request.params.id)));
+  app.delete<JobParams>(jobs + '/:id', request => files.remove(request.params.id));
 
   app.put<JobParams>(jobs + '/:id', async (request, reply) => {
     const id = request.params.id.toLowerCase();
     if (!jobIdPattern.test(id)) throw new InputError('Invalid job ID.');
     const existing = store.get(id);
-    if (existing) return reply.code(202).send(describe(existing));
+    if (existing) return reply.code(202).send(describe(availableJob(existing)));
     if (!worker) throw new InputError(missingKey, 503);
     if (!request.isMultipart()) throw new InputError('Send image settings and local reference files as a form.', 415);
 

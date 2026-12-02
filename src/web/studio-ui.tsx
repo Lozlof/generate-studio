@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { aspectLabel } from '../shared/recast.ts';
 import type { VideoInfo } from '../shared/recast.ts';
@@ -7,11 +7,20 @@ import type { ToolPath } from '../shared/studio-tools.ts';
 
 export const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
+class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api/' + path, init);
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(body?.error ?? 'Could not reach the local studio.');
+    throw new ApiError(body?.error ?? 'Could not reach the local studio.', response.status);
   }
   return response.json() as Promise<T>;
 }
@@ -26,12 +35,16 @@ export function usePreviewFiles(files: File[]) {
   return previews;
 }
 
-export function useJobHistory<Config, Summary extends { id: string }, Detail extends Summary>(prefix = '') {
+export type JobDeletionResult = { deleted: string[]; failures: string[] };
+
+export function useJobHistory<Config, Summary extends { id: string; status: string }, Detail extends Summary>(prefix = '') {
   const [config, setConfig] = useState<Config>();
   const [networkIssue, setNetworkIssue] = useState('');
   const [jobs, setJobs] = useState<Summary[]>([]);
   const [selected, setSelected] = useState<string>();
   const [job, setJob] = useState<Detail>();
+  const [revision, setRevision] = useState(0);
+  const historyRevision = useRef(0);
 
   useEffect(() => {
     let current = true;
@@ -40,18 +53,27 @@ export function useJobHistory<Config, Summary extends { id: string }, Detail ext
       if (running) return;
       running = true;
       try {
-        const [settings, history, detail] = await Promise.all([
+        const [settings, history, detail] = await Promise.allSettled([
           api<Config>(prefix + 'config'),
           api<Summary[]>(prefix + 'jobs'),
           selected ? api<Detail>(prefix + 'jobs/' + selected) : Promise.resolve(undefined),
         ]);
-        if (!current) return;
-        setConfig(settings);
-        setJobs(history);
-        if (detail) setJob(detail);
-        setNetworkIssue('');
-      } catch (error) {
-        if (current) setNetworkIssue(error instanceof Error ? error.message : 'Could not reach the local studio.');
+        if (!current || revision !== historyRevision.current) return;
+        if (settings.status === 'fulfilled') setConfig(settings.value);
+        if (history.status === 'fulfilled') setJobs(history.value);
+
+        const detailUnavailable = detail.status === 'rejected' && detail.reason instanceof ApiError
+          && (detail.reason.status === 404 || detail.reason.status === 409);
+        const entry = history.status === 'fulfilled' ? history.value.find(item => item.id === selected) : undefined;
+        if (selected && (detailUnavailable || entry?.status === 'deleting')) {
+          setSelected(value => value === selected ? undefined : value);
+          setJob(value => value?.id === selected ? undefined : value);
+        } else if (detail.status === 'fulfilled' && detail.value) {
+          setJob(detail.value);
+        }
+        const requests = detailUnavailable ? [settings, history] : [settings, history, detail];
+        const failure = requests.find(result => result.status === 'rejected');
+        setNetworkIssue(failure ? failure.reason instanceof Error ? failure.reason.message : 'Could not reach the local studio.' : '');
       } finally {
         running = false;
       }
@@ -64,7 +86,7 @@ export function useJobHistory<Config, Summary extends { id: string }, Detail ext
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [prefix, selected]);
+  }, [prefix, selected, revision]);
 
   function showDetail(detail: Detail) {
     setSelected(detail.id);
@@ -79,8 +101,28 @@ export function useJobHistory<Config, Summary extends { id: string }, Detail ext
     if (!id) setJob(undefined);
   }
 
+  async function deleteJobs(ids: string[]): Promise<JobDeletionResult> {
+    const deleted: string[] = [];
+    const failures: string[] = [];
+    for (const id of ids) {
+      try {
+        await api<{ id: string }>(prefix + 'jobs/' + id, { method: 'DELETE' });
+        deleted.push(id);
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : 'Could not delete the job. Try again.');
+      }
+    }
+    // Invalidate any poll already in flight before applying the deletion result.
+    setRevision(++historyRevision.current);
+    const removed = new Set(deleted);
+    setJobs(value => value.filter(item => !removed.has(item.id)));
+    setSelected(value => value && removed.has(value) ? undefined : value);
+    setJob(value => value && removed.has(value.id) ? undefined : value);
+    return { deleted, failures };
+  }
+
   return {
-    config, networkIssue, jobs, selected, select, showDetail,
+    config, networkIssue, jobs, selected, select, showDetail, deleteJobs,
     selectedJob: job?.id === selected ? job : undefined,
   };
 }
