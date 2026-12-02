@@ -22,4 +22,22 @@ npm start
 Restart the server after changing `.env`. [Recast](http://127.0.0.1:3000/recast) · [Video Edit](http://127.0.0.1:3000/video-edit) · [Images](http://127.0.0.1:3000/images)
 ---
 
-![Generate Studio showing a synthetic recast demo with source and result previews](docs/screenshot.png)
+## Screenshots
+
+The screenshots use synthetic demo media.
+
+### Images
+
+![Images workspace with a generated poster, reference, prompt, and job history](docs/images.png)
+
+### Recast
+
+![Recast workspace with side-by-side source and recast videos](docs/recast.png)
+
+### Video Edit
+
+![Video Edit workspace with an Aleph 2.0 edit and its source video](docs/video-edit.png)
+
+### Content
+
+![Content library showing Artifacts and Uploads with per-item download buttons](docs/content.png)
