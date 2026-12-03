@@ -23,6 +23,18 @@ Every page, file, and API route requires the studio password, including requests
 - Sessions are signed with a key derived from the password and a random salt in `data/auth-salt`. Keep that file with the rest of `data` when backing up.
 - In development, Vite serves pages without a sign-in. The API still requires one. Use the Sign in page on the Vite URL to get a session.
 
+## Remote access
+
+The server only listens on 127.0.0.1:4300. To reach it from elsewhere, forward a public HTTPS hostname to `http://127.0.0.1:4300` with a tunnel such as Cloudflare Tunnel. Then set `PUBLIC_ORIGIN` in `.env` to that address and restart. Keep the address in `.env` so it stays out of Git.
+
+```dotenv
+PUBLIC_ORIGIN=https://studio.example.com
+```
+
+- Without `PUBLIC_ORIGIN`, the studio rejects every request addressed to another hostname with "Open the studio using its local address."
+- The value must be an `https://` address with no path, and it cannot be a local address. The server prints a setup message and exits if it is invalid.
+- The studio password applies to the public address too. Session cookies issued through it are marked Secure, so browsers only send them over HTTPS.
+
 ## Recast a video
 
 1. Choose a prepared H.264 MP4 with AAC audio or no audio. The clip must be 4–15 seconds, at least 16 FPS, and at most 100 MiB. Trim longer clips in your editor before selecting them.

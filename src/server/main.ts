@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { createApp } from './app.ts';
 import { passwordIssue } from './auth.ts';
+import { parsePublicOrigin } from './public-origin.ts';
 import { studioOrigin, studioPort } from '../shared/studio-address.ts';
 
 const dev = process.argv.includes('--dev');
@@ -17,6 +18,11 @@ if (issue) {
   console.error(issue);
   process.exit(1);
 }
+const publicOrigin = parsePublicOrigin(process.env.PUBLIC_ORIGIN);
+if (publicOrigin.issue) {
+  console.error(publicOrigin.issue);
+  process.exit(1);
+}
 
 process.umask(0o077);
 const origin = studioOrigin;
@@ -25,6 +31,7 @@ const studio = await createApp({
   webDirectory,
   origin,
   password: password!,
+  publicOrigin: publicOrigin.origin,
   devOrigin: dev ? 'http://127.0.0.1:5173' : undefined,
   credential: process.env.HF_KEY,
   bflCredential: process.env.BFL_API_KEY,

@@ -26,8 +26,9 @@ export function readSessionCookie(header: string | undefined) {
   }
 }
 
-export function sessionCookie(token: string) {
-  return sessionCookieName + '=' + token + '; Path=/; Max-Age=' + sessionMaxAge + '; HttpOnly; SameSite=Lax';
+/** `secure` limits the cookie to HTTPS, for requests that arrive through the public address. */
+export function sessionCookie(token: string, secure = false) {
+  return sessionCookieName + '=' + token + '; Path=/; Max-Age=' + sessionMaxAge + '; HttpOnly; SameSite=Lax' + (secure ? '; Secure' : '');
 }
 
 async function loadSalt(path: string) {

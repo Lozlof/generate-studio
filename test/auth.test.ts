@@ -8,6 +8,7 @@ import type { TestContext } from 'node:test';
 import type { InjectOptions } from 'fastify';
 import { createApp } from '../src/server/app.ts';
 import { passwordIssue } from '../src/server/auth.ts';
+import { parsePublicOrigin } from '../src/server/public-origin.ts';
 import { loginRequest, signIn, testPassword } from './auth-fixture.ts';
 import { seedHistory } from './history-fixture.ts';
 import { fixture, simulatedClock } from './provider-fixture.ts';
@@ -152,5 +153,57 @@ test('requires a studio password of at least 12 characters', async t => {
   assert.equal(passwordIssue('a'.repeat(12)), undefined);
   for (const password of ['', 'a'.repeat(11)]) {
     await assert.rejects(createApp({ dataDirectory: root, origin, password }), /STUDIO_PASSWORD/);
+  }
+});
+
+test('accepts the configured public address and limits its session cookie to HTTPS', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'generate-studio-public-'));
+  const web = join(root, 'web');
+  await mkdir(web);
+  await writeFile(join(web, 'index.html'), '<!doctype html><title>Studio</title>');
+  const { app } = await createApp({
+    dataDirectory: join(root, 'data'), webDirectory: web, origin, password: testPassword,
+    publicOrigin: 'https://studio.example.com/', timing: simulatedClock(),
+  });
+  t.after(async () => {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const remote = { host: 'studio.example.com', origin: 'https://studio.example.com' };
+
+  const page = await app.inject({ url: '/images', headers: remote });
+  assert.equal(page.statusCode, 303);
+  assert.equal(page.headers.location, '/login?next=%2Fimages');
+  assert.equal((await app.inject({ url: '/api/config', headers: remote })).statusCode, 401);
+
+  const signedIn = await app.inject(loginRequest(remote, testPassword, '/images'));
+  assert.equal(signedIn.statusCode, 303);
+  assert.match(String(signedIn.headers['set-cookie']), /; HttpOnly; SameSite=Lax; Secure$/);
+  const headers = { ...remote, cookie: String(signedIn.headers['set-cookie']).split(';')[0] };
+  assert.equal((await app.inject({ url: '/api/config', headers })).statusCode, 200);
+  assert.match(String((await app.inject({ url: '/images', headers })).headers['set-cookie']), /; Secure$/);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/jobs/' + randomUUID(), headers })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/jobs/' + randomUUID(),
+    headers: { ...headers, origin: 'http://studio.example.com' } })).statusCode, 403);
+  assert.equal((await app.inject({ url: '/api/config', headers: { ...headers, host: 'other.example.com' } })).statusCode, 403);
+
+  const local = await app.inject(loginRequest(anonymous));
+  assert.equal(local.statusCode, 303);
+  assert.doesNotMatch(String(local.headers['set-cookie']), /Secure/);
+});
+
+test('rejects a public address that is not a bare HTTPS origin', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'generate-studio-public-invalid-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  assert.deepEqual(parsePublicOrigin(undefined), {});
+  assert.deepEqual(parsePublicOrigin(' '), {});
+  assert.deepEqual(parsePublicOrigin('https://Studio.Example.com'), { origin: 'https://studio.example.com' });
+  for (const value of [
+    'studio.example.com', 'http://studio.example.com', 'https://studio.example.com/studio', 'https://studio.example.com/?q=1',
+    'https://studio.example.com/#top', 'https://user:secret@studio.example.com', 'https://localhost', 'https://127.0.0.1',
+    'https://[::1]', 'https://studio',
+  ]) {
+    assert.match(parsePublicOrigin(value).issue ?? '', /PUBLIC_ORIGIN/, value);
+    await assert.rejects(createApp({ dataDirectory: root, origin, password: testPassword, publicOrigin: value }), /PUBLIC_ORIGIN/);
   }
 });

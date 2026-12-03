@@ -14,6 +14,7 @@ import { editUploads, openContentLibrary, recastUploads } from './content-librar
 import { registerImageRoutes } from './image-routes.ts';
 import { createImageWorker } from './image-worker.ts';
 import { loginPage, loginStyles } from './login-page.ts';
+import { parsePublicOrigin } from './public-origin.ts';
 import { availableJob, openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, summarize, videoOutputAsset } from './jobs.ts';
 import type { EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
@@ -29,6 +30,8 @@ type Options = {
   /** The studio password. Every request needs a session signed with it. */
   password: string;
   devOrigin?: string;
+  /** The HTTPS address that a tunnel forwards to this server, such as https://studio.example.com. */
+  publicOrigin?: string;
   webDirectory?: string;
   credential?: string;
   transport?: typeof fetch;
@@ -102,6 +105,8 @@ export async function createApp(options: Options) {
   const credential = serverCredential(options.credential);
   const bflCredential = serverCredential(options.bflCredential);
   const runwayCredential = serverCredential(options.runwayCredential);
+  const publicOrigin = parsePublicOrigin(options.publicOrigin);
+  if (publicOrigin.issue) throw new Error(publicOrigin.issue);
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
   const auth = await openAuth(dataDirectory, options.password, options.timing?.now ?? Date.now);
 
@@ -128,8 +133,11 @@ export async function createApp(options: Options) {
   const editWorker = runwayCredential
     ? createEditWorker(store.edits, editFiles.directory, createRunway(runwayCredential, options.runwayTransport), report, options.timing, content.saveArtifact)
     : undefined;
-  const allowedOrigins = new Set([options.origin, ...(options.devOrigin ? [options.devOrigin] : [])]);
+  const allowedOrigins = new Set([options.origin, ...[options.devOrigin, publicOrigin.origin].filter(origin => origin !== undefined)]);
   const allowedHosts = new Set([...allowedOrigins].map(origin => new URL(origin).host));
+  const publicHost = publicOrigin.origin && new URL(publicOrigin.origin).host;
+  // Requests through the public address arrive over HTTPS at the tunnel, so their cookie can require HTTPS.
+  const isPublic = (request: FastifyRequest) => publicHost !== undefined && request.headers.host === publicHost;
   const pagePaths = new Set<string>(['/', ...studioTools.map(tool => tool.path)]);
   const pagePath = (value: unknown) => typeof value === 'string' && pagePaths.has(value) ? value : '/';
   const publicPaths = new Set(['/login', '/login.css']);
@@ -154,7 +162,7 @@ export async function createApp(options: Options) {
         return reply.redirect('/login' + (pagePaths.has(path) ? '?next=' + encodeURIComponent(path) : ''), 303);
       }
       // Renew the session on each page load so a browser in regular use stays signed in.
-      if (reading && pagePaths.has(path)) reply.header('Set-Cookie', sessionCookie(token!));
+      if (reading && pagePaths.has(path)) reply.header('Set-Cookie', sessionCookie(token!, isPublic(request)));
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       if (!allowedOrigins.has(request.headers.origin ?? '')) {
@@ -204,7 +212,7 @@ export async function createApp(options: Options) {
       auth.recordFailure();
       return reply.code(401).send(loginPage(next, 'Incorrect password.'));
     }
-    return reply.header('Set-Cookie', sessionCookie(auth.issue())).redirect(next, 303);
+    return reply.header('Set-Cookie', sessionCookie(auth.issue(), isPublic(request))).redirect(next, 303);
   });
   await app.register(staticFiles, { root: webDirectory ?? dataDirectory, serve: Boolean(webDirectory), cacheControl: false });
   if (webDirectory) {
