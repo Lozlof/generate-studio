@@ -1,4 +1,4 @@
-export const contentKinds = ['artifacts', 'uploads'] as const;
+export const contentKinds = ['artifacts', 'uploads', 'downloads'] as const;
 export type ContentKind = typeof contentKinds[number];
 
 export type ContentItem = {

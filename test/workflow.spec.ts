@@ -34,7 +34,7 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
     await page.getByLabel('Prompt').fill('Replace the colored shape with the reference.');
     await expect(page.getByText('≈$0.37', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Generate video' }).click();
-    await expect(page.getByRole('link', { name: 'Download' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
     await expect(page.getByText('Replace the colored shape with the reference.')).toBeVisible();
 
     await page.reload();
@@ -45,7 +45,7 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBe(2);
 
     const event = page.waitForEvent('download');
-    await page.getByRole('link', { name: 'Download' }).click();
+    await page.getByRole('link', { name: 'Download', exact: true }).click();
     const download = await event;
     expect(download.suggestedFilename()).toMatch(/^recast-[0-9a-f]{8}\.mp4$/);
     expect(await readFile(await download.path())).toEqual(await readFile(fixture('vertical.mp4')));
@@ -55,7 +55,7 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
     studio = await start();
     await page.reload();
     await page.getByRole('button', { name: /vertical\.mp4/ }).click();
-    await expect(page.getByRole('link', { name: 'Download' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
     expect(upstream.intents.size).toBe(1);
 
     await page.getByRole('link', { name: 'Generate Studio' }).click();

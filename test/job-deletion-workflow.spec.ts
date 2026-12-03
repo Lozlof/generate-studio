@@ -24,14 +24,14 @@ test('confirms bulk deletion, keeps failed selections, and refreshes previews ac
     const other = await context.newPage();
     await other.goto(origin + '/recast');
     await other.getByRole('button', { name: /^Previewed clip/ }).click();
-    await expect(other.getByRole('link', { name: 'Download' })).toBeVisible();
+    await expect(other.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
 
     await page.goto(origin + '/recast');
     const history = page.getByRole('region', { name: 'Job history' });
     const remove = history.getByRole('button', { name: 'Delete', exact: true });
     const confirm = page.getByRole('dialog');
     await history.getByRole('button', { name: /^Previewed clip/ }).click();
-    await expect(page.getByRole('link', { name: 'Download' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
     await expect(remove).toBeDisabled();
     await expect(history.getByRole('checkbox', { name: /^Select Queued clip/ })).toBeDisabled();
     for (const name of ['Previewed clip', 'Another clip', 'Retry clip']) {
@@ -44,7 +44,7 @@ test('confirms bulk deletion, keeps failed selections, and refreshes previews ac
     await page.keyboard.press('Escape');
     await expect(confirm).toBeHidden();
     await expect(history.getByText('3 selected')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Download' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
 
     await page.route(origin + retry.endpoint, route => route.request().method() === 'DELETE'
       ? route.fulfill({ status: 500, json: { error: 'Check local storage permissions and try again.' } })
@@ -56,10 +56,10 @@ test('confirms bulk deletion, keeps failed selections, and refreshes previews ac
     const retryCheckbox = history.getByRole('checkbox', { name: /^Select Retry clip/ });
     await expect(retryCheckbox).toBeChecked();
     await expect(history.getByRole('checkbox', { name: /^Select Keep clip/ })).not.toBeChecked();
-    await expect(page.getByRole('link', { name: 'Download' })).toBeHidden();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeHidden();
     await other.bringToFront();
     await expect(other.getByRole('button', { name: /^Previewed clip/ })).toBeHidden();
-    await expect(other.getByRole('link', { name: 'Download' })).toBeHidden();
+    await expect(other.getByRole('link', { name: 'Download', exact: true })).toBeHidden();
     await page.bringToFront();
 
     await page.unroute(origin + retry.endpoint);
@@ -69,7 +69,7 @@ test('confirms bulk deletion, keeps failed selections, and refreshes previews ac
     await expect(retryCheckbox).toBeHidden();
     await expect(remove).toBeDisabled();
     await history.getByRole('button', { name: /^Keep clip/ }).click();
-    await expect(page.getByRole('link', { name: 'Download' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
 
     for (const workspace of ['images', 'video-edit'] as const) {
       await seedHistory(studio, root, workspace, 'Workspace run');

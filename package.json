@@ -16,7 +16,8 @@
     "test": "node --test --test-isolation=none test/*.test.ts",
     "test:browser": "playwright test",
     "service:install": "node scripts/service.ts install",
-    "deploy": "node scripts/service.ts deploy"
+    "deploy": "node scripts/service.ts deploy",
+    "yt-dlp:install": "node scripts/yt-dlp.ts install"
   },
   "dependencies": {
     "@fastify/multipart": "10.1.9",

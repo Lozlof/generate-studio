@@ -100,6 +100,13 @@ export async function openContentLibrary(root: string, catalog: JobStore['conten
         pause('The result was saved with the job, but could not be copied to Content. Check available storage and select Resume.');
       }
     },
+    async saveDownload(directory: string, asset: StoredAsset, ready: () => void, fail: (issue: string) => void) {
+      try {
+        await capture(directory, [{ kind: 'downloads', asset }], ready);
+      } catch {
+        fail('The video was saved with the job, but could not be copied to Content. Check available storage and download it again.');
+      }
+    },
     async recover() {
       for (const id of catalog.pendingDeletions()) await remove(id).catch(() => {});
       for (const kind of contentKinds) {
@@ -163,3 +170,4 @@ export async function openContentLibrary(root: string, catalog: JobStore['conten
 }
 
 export type SaveArtifact = Awaited<ReturnType<typeof openContentLibrary>>['saveArtifact'];
+export type SaveDownload = Awaited<ReturnType<typeof openContentLibrary>>['saveDownload'];

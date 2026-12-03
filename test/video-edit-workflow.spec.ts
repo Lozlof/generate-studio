@@ -52,7 +52,7 @@ test('runs a keyframe-guided video edit and opens its saved MP4 after restart', 
     await timestamp.fill('2');
     await expect(run).toBeEnabled();
     await run.click();
-    await expect(page.getByRole('link', { name: 'Download' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
     await expect(page.getByRole('img', { name: 'flux-reference.png' })).toBeVisible();
     await expect(page.getByText('Runway charge')).toBeVisible();
 
@@ -65,7 +65,7 @@ test('runs a keyframe-guided video edit and opens its saved MP4 after restart', 
     const result = page.getByLabel('Edited video preview');
     await expect.poll(() => result.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(0);
     const downloadEvent = page.waitForEvent('download');
-    await page.getByRole('link', { name: 'Download' }).click();
+    await page.getByRole('link', { name: 'Download', exact: true }).click();
     const download = await downloadEvent;
     expect(download.suggestedFilename()).toMatch(/^edit-[0-9a-f]{8}\.mp4$/);
     expect(await readFile(await download.path())).toEqual(await readFile(fixture('vertical.mp4')));

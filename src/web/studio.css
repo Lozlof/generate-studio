@@ -180,6 +180,11 @@ textarea { width: 100%; min-height: 116px; resize: vertical; padding: 10px; back
 .image-settings summary:focus-visible, .video-edit-workspace select:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 3px;
 }
+.downloader-workspace .previews { grid-template-columns: minmax(0, 1fr); }
+.downloader-workspace input[type="url"] {
+  width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #42424e; border-radius: 8px; background: #17181e; color: inherit; font-size: 13px;
+}
+.downloader-workspace input[type="url"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .image-size-controls > label { grid-area: 1 / 2; }
 .ratio-trigger {
   display: flex; align-items: center; gap: 6px; padding: 6px 8px; text-align: left;

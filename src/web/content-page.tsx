@@ -3,7 +3,8 @@ import { contentKinds } from '../shared/content.ts';
 import type { ContentItem } from '../shared/content.ts';
 import { api, DeleteDialog, deleteItems, StudioHeader } from './studio-ui.tsx';
 
-const sectionNames = { artifacts: 'Artifacts', uploads: 'Uploads' } as const;
+const sectionNames = { artifacts: 'Artifacts', uploads: 'Uploads', downloads: 'Downloads' } as const;
+const emptyText = { artifacts: 'No artifacts yet.', uploads: 'No uploads yet.', downloads: 'No downloads yet.' } as const;
 
 function VideoThumbnail({ url }: { url: string }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -150,7 +151,7 @@ export function ContentPage() {
           return (
             <section className="content-section" key={kind} aria-label={sectionNames[kind]}>
               <h2>{sectionNames[kind]}</h2>
-              {section.length === 0 ? <p className="hint">{kind === 'artifacts' ? 'No artifacts yet.' : 'No uploads yet.'}</p>
+              {section.length === 0 ? <p className="hint">{emptyText[kind]}</p>
                 : <ul className="content-grid" role="list">{section.map(item => (
                     <ContentTile key={item.id} item={item} busy={deleting} checked={checked.has(item.id)}
                       onCheck={next => checkItem(item.id, next)} onOpen={() => {

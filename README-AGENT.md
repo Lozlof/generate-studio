@@ -8,7 +8,7 @@ Use Node.js 24 LTS (24.15 or newer in the 24.x line) or Node.js 26 LTS (26.14 or
 
 1. Run npm ci in the project directory.
 2. Create an API credential in the [Higgsfield console](https://open.higgsfield.ai/api-keys). Create a local .env file with HF_KEY set to the complete copied credential. Omit the Authorization header's Key prefix from the value. You can also set HF_KEY in the server process environment. The app starts with history available when a key is missing.
-3. Set STUDIO_PASSWORD in .env. The studio refuses to start without it. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, or Video Edit. [Local studio](http://127.0.0.1:4300/)
+3. Set STUDIO_PASSWORD in .env. The studio refuses to start without it. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, Video Edit, or Downloader. [Local studio](http://127.0.0.1:4300/)
 4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). Vite proxies the API to a dev server on 127.0.0.1:4301, which keeps its own jobs, uploads and sign-in salt in `data-dev/` and ignores `PUBLIC_ORIGIN`. Dev can run while the production service is up without touching its data.
 
 Enter credentials in the local environment. Keep .env, other secret files, and the data directory out of Git. The browser receives only a flag indicating whether a credential is configured.
@@ -81,11 +81,24 @@ Create an API key and add credits in the Black Forest Labs dashboard. Set `BFL_A
 
 Each **Generate image** click submits one request to BFL using your API balance. Image history and results are kept in `data/studio.sqlite` and `data/image-jobs`. **Resume** checks a known request again. If you see **Submission unconfirmed**, check your BFL project before generating again.
 
+## Download a video
+
+Open **Downloader**, paste a video link, and select **Save video**. The server runs [yt-dlp](https://github.com/yt-dlp/yt-dlp) in the background and saves the result as an MP4 in the job and in Content › Downloads.
+
+1. Run `npm run yt-dlp:install` once, then restart the studio. It downloads the latest official `yt-dlp_linux` release, checks it against the release's SHA-256 checksums, and installs it as `~/.local/bin/yt-dlp`. The studio uses `YT_DLP_PATH` if set, then that file, then `yt-dlp` on the PATH. The systemd service's PATH does not include `~/.local/bin`, so the studio looks there itself.
+2. `npm run deploy` runs `yt-dlp -U` first, because sites change often and an old yt-dlp stops working. A failed update only prints a warning.
+
+- Any `http` or `https` link is accepted, for any site yt-dlp supports. yt-dlp's generic extractor will fetch whatever address is entered, including addresses on the local network. Only signed-in users can submit links.
+- Downloads use `-t mp4`, which prefers H.264 video and AAC audio, merged by ffmpeg (required) into an MP4. YouTube usually offers H.264 up to 1080p. The Node.js that runs the studio is passed as yt-dlp's JavaScript runtime with `--js-runtimes node:<path>`, so Deno is not needed.
+- `--ignore-config` keeps local yt-dlp config files out of the studio's downloads. `--no-playlist -I 1` saves one video, even for a playlist link. `--match-filters !is_live` skips live streams. `--max-filesize 2000000000` and a check of the finished file cap downloads at 2 GB. The link is always the last argument, after `--`, and no shell is involved.
+- yt-dlp runs in its own process group. Deleting a running download stops it and the ffmpeg processes it started, and removes its partial files. Restarting the studio stops a download and resumes it on the next start.
+- A failed download shows the last `ERROR:` line from yt-dlp and removes its partial files.
+
 ## Recovery and storage
 
 The server listens on loopback. Back up the entire `data` directory with the server stopped to retain job history, job media, and the Content library together.
 
-Content stores separate copies of accepted uploads and saved AI outputs under `data/content/uploads` and `data/content/artifacts`. On upgrade, the studio imports surviving job media once. Use Content to preview, download, or delete library copies. Use job history to delete a job and its copies. To remove the media from both places, delete it in Content and delete the job.
+Content stores separate copies of accepted uploads, saved AI outputs, and downloaded videos under `data/content/uploads`, `data/content/artifacts`, and `data/content/downloads`. Downloader jobs keep their MP4 in `data/download-jobs`. On upgrade, the studio imports surviving job media once. Use Content to preview, download, or delete library copies. Use job history to delete a job and its copies. To remove the media from both places, delete it in Content and delete the job.
 
 - Closing the browser leaves the worker running. Restarting the server restores pending work and uses saved Higgsfield request IDs to check accepted jobs.
 - If polling or saving pauses, check the displayed issue and select Resume. Resume checks the existing request. Higgsfield may expire unsaved output URLs, so keep the server running until the download has been saved. [Higgsfield retention](https://docs.higgsfield.ai/docs/concepts/billing-and-retention.md)

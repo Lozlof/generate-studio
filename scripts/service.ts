@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { studioOrigin } from '../src/shared/studio-address.ts';
 import { renderServiceUnit, serviceName } from './service-unit.ts';
+import { findYtDlp } from '../src/server/yt-dlp.ts';
 
 const projectDirectory = resolve(import.meta.dirname, '..');
 const unitDirectory = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user');
@@ -58,6 +59,10 @@ async function deploy() {
     console.error('The studio service is not installed. Run npm run service:install first.');
     process.exit(1);
   }
+  // Sites change often, so keep yt-dlp current. A failed update leaves the installed version in place.
+  const ytDlp = await findYtDlp();
+  if (!ytDlp) console.warn('\nyt-dlp is not installed, so Downloader is unavailable. Run npm run yt-dlp:install to add it.');
+  else if (!run(ytDlp, ['-U'])) console.warn('\nCould not update yt-dlp. Continuing with the installed version.');
   step('npm', ['ci']);
   step('npm', ['run', 'typecheck']);
   step('npm', ['test']);

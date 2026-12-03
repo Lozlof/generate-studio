@@ -17,12 +17,16 @@ import { loginPage, loginStyles } from './login-page.ts';
 import { parsePublicOrigin } from './public-origin.ts';
 import { availableJob, openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, summarize, videoOutputAsset } from './jobs.ts';
-import type { EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
+import type { DownloadJob, EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
 import { fileName, InputError, inspectReference, inspectVideo } from './media.ts';
 import { createRunway } from './runway.ts';
 import { openUploads, uploadRef } from './uploads.ts';
 import type { Uploads } from './uploads.ts';
 import { registerEditRoutes } from './video-edit-routes.ts';
+import { registerDownloadRoutes } from './download-routes.ts';
+import { createDownloadWorker } from './download-worker.ts';
+import { readOutput } from './yt-dlp.ts';
+import { downloadLimits } from '../shared/downloads.ts';
 import { createEditWorker } from './video-edit-worker.ts';
 import { createWorker } from './worker.ts';
 
@@ -42,6 +46,9 @@ type Options = {
   runwayCredential?: string;
   runwayTransport?: typeof fetch;
   timing?: Parameters<typeof createWorker>[4];
+  /** The yt-dlp command. Without it, Downloader asks you to install yt-dlp. */
+  ytDlp?: string[];
+  downloadMaxBytes?: number;
 };
 
 function serverCredential(value: string | undefined) {
@@ -114,6 +121,13 @@ export async function createApp(options: Options) {
   const imageWorker = bflCredential
     ? createImageWorker(store.images, imageFiles.directory, createBfl(bflCredential, options.bflTransport), report, options.timing, content.saveArtifact)
     : undefined;
+  const downloadFiles = await openJobFiles<DownloadJob>(dataDirectory, 'download-jobs', 'download-staging', store.downloads,
+    async job => store.downloads.insert(job));
+  const { ytDlp } = options;
+  const ytDlpVersion = ytDlp ? await readOutput([...ytDlp, '--version']) : undefined;
+  const downloadWorker = ytDlp
+    ? createDownloadWorker(store.downloads, downloadFiles.directory, ytDlp, report, content.saveDownload, options.downloadMaxBytes ?? downloadLimits.maxBytes)
+    : undefined;
   const editWorker = runwayCredential
     ? createEditWorker(store.edits, editFiles.directory, createRunway(runwayCredential, options.runwayTransport), report, options.timing, content.saveArtifact)
     : undefined;
@@ -152,7 +166,7 @@ export async function createApp(options: Options) {
       if (!allowedOrigins.has(request.headers.origin ?? '')) {
         return reply.code(403).send({ error: 'This action must come from the local studio.' });
       }
-      if (/^\/api\/(?:images\/|video-edit\/)?jobs(?:\/|$)/.test(request.routeOptions.url ?? '')) content.requireImported();
+      if (/^\/api\/(?:images\/|video-edit\/|downloads\/)?jobs(?:\/|$)/.test(request.routeOptions.url ?? '')) content.requireImported();
     }
   });
 
@@ -208,6 +222,7 @@ export async function createApp(options: Options) {
   await uploads.registerRoutes(app);
   registerImageRoutes(app, store.images, imageFiles, imageWorker);
   registerEditRoutes(app, store.edits, editFiles, editWorker, uploads);
+  registerDownloadRoutes(app, store.downloads, downloadFiles, downloadWorker, ytDlpVersion);
   content.registerRoutes(app);
 
   app.get('/api/config', (): AppConfig => ({
@@ -273,15 +288,15 @@ export async function createApp(options: Options) {
   );
 
   app.addHook('onClose', async () => {
-    await Promise.all([worker?.stop(), imageWorker?.stop(), editWorker?.stop()]);
+    await Promise.all([worker?.stop(), imageWorker?.stop(), editWorker?.stop(), downloadWorker?.stop()]);
     store.close();
   });
 
   return {
-    app, store, worker, imageWorker, editWorker,
+    app, store, worker, imageWorker, editWorker, downloadWorker,
     async recover() {
       // Called after the listener has claimed the loopback port.
-      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover(), content.recover(), uploads.sweep()]);
+      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover(), downloadFiles.recover(), content.recover(), uploads.sweep()]);
       try {
         await content.importJobs(store);
       } catch {
@@ -291,6 +306,7 @@ export async function createApp(options: Options) {
       worker?.start();
       imageWorker?.start();
       editWorker?.start();
+      downloadWorker?.start();
     },
   };
 }

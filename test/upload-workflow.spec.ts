@@ -39,7 +39,7 @@ test('uploads a clip in chunks and resumes after a dropped chunk', async ({ page
     await expect(page.getByText('≈$0.37', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Generate video' }).click();
     await expect(page.getByRole('button', { name: /^Uploading \d+%…$/ })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Download' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
     expect(dropped).toBe(2);
 
     const [job] = await (await page.request.get(origin + '/api/jobs')).json() as { id: string }[];
