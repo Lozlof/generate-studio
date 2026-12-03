@@ -20,6 +20,8 @@ npm run build
 npm start
 ```
 
+To run the studio as a background service instead, run `npm run service:install` once. After each change, run `npm run deploy` to test, build and restart it.
+
 Restart the server after changing `.env`. [Recast](http://127.0.0.1:4300/recast) · [Video Edit](http://127.0.0.1:4300/video-edit) · [Images](http://127.0.0.1:4300/images)
 ---
 

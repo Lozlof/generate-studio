@@ -9,7 +9,7 @@ Use Node.js 24 LTS (24.15 or newer in the 24.x line) or Node.js 26 LTS (26.14 or
 1. Run npm ci in the project directory.
 2. Create an API credential in the [Higgsfield console](https://open.higgsfield.ai/api-keys). Create a local .env file with HF_KEY set to the complete copied credential. Omit the Authorization header's Key prefix from the value. You can also set HF_KEY in the server process environment. The app starts with history available when a key is missing.
 3. Set STUDIO_PASSWORD in .env. The studio refuses to start without it. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, or Video Edit. [Local studio](http://127.0.0.1:4300/)
-4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). The dev and production servers use the same API port and data directory.
+4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). Vite proxies the API to a dev server on 127.0.0.1:4301, which keeps its own jobs, uploads and sign-in salt in `data-dev/` and ignores `PUBLIC_ORIGIN`. Dev can run while the production service is up without touching its data.
 
 Enter credentials in the local environment. Keep .env, other secret files, and the data directory out of Git. The browser receives only a flag indicating whether a credential is configured.
 
@@ -34,6 +34,26 @@ PUBLIC_ORIGIN=https://studio.example.com
 - Without `PUBLIC_ORIGIN`, the studio rejects every request addressed to another hostname with "Open the studio using its local address."
 - The value must be an `https://` address with no path, and it cannot be a local address. The server prints a setup message and exits if it is invalid.
 - The studio password applies to the public address too. Session cookies issued through it are marked Secure, so browsers only send them over HTTPS.
+
+## Run as a service
+
+On a machine that keeps the studio running, install it as a user systemd service. The service runs `src/server/main.ts` from this directory on 127.0.0.1:4300 with `.env` and `data/`, starts at boot, and restarts after a crash.
+
+1. Run `npm run service:install` once. It writes `~/.config/systemd/user/generate-studio.service` with this directory and the current Node.js path, then enables the service. Run it again after moving the project or changing the Node.js install.
+2. Run `npm run deploy` after each change. It stops at the first failure and leaves the running service untouched. The steps:
+   1. `npm ci`
+   2. `npm run typecheck`
+   3. `npm test`
+   4. `npm run build`
+   5. `npm run test:browser`
+   6. Restart the service.
+   7. Wait up to 30 seconds for the sign-in page to answer. If it does not, deploy prints the last 40 log lines and exits with an error.
+
+- Deploy restarts the service even while jobs are running. Restart when nothing is in progress.
+- Follow the log with `journalctl --user -u generate-studio -f`. Stop or start the service with `systemctl --user stop generate-studio` and `systemctl --user start generate-studio`.
+- Restart the service after editing `.env`.
+- User services only start at boot without a login when lingering is on. Check with `loginctl show-user "$USER" -p Linger`, and enable it with `sudo loginctl enable-linger "$USER"`.
+- Stop the service before running `npm start` by hand, since both use port 4300.
 
 ## Recast a video
 

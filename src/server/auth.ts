@@ -68,7 +68,8 @@ export async function openAuth(dataDirectory: string, password: string, now: () 
       const match = token && /^v1\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(token);
       if (!match) return false;
       const mac = Buffer.from(match[2], 'base64url');
-      return mac.length === 32 && timingSafeEqual(mac, sign(match[1]));
+      // Base64url's last character carries spare bits; accept only the canonical spelling of the signature.
+      return mac.length === 32 && mac.toString('base64url') === match[2] && timingSafeEqual(mac, sign(match[1]));
     },
     /** Milliseconds until another attempt is allowed, or 0. */
     lockedFor() {

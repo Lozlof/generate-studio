@@ -10,5 +10,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["src/server", "src/shared", "test", "playwright.config.ts"]
+  "include": ["src/server", "src/shared", "scripts", "test", "playwright.config.ts"]
 }

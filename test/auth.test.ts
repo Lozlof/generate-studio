@@ -113,8 +113,14 @@ test('signs in with the password, renews the session, and survives restarts unti
   for (const next of ['//evil.example', 'https://evil.example', '/api/jobs', '/login']) {
     assert.equal((await app.inject(loginRequest(anonymous, testPassword, next))).headers.location, '/', next);
   }
-  const tampered = cookie.slice(0, -1) + (cookie.endsWith('A') ? 'B' : 'A');
+  // Change the signature's first character, which always alters its bytes.
+  const signatureStart = cookie.lastIndexOf('.') + 1;
+  const tampered = cookie.slice(0, signatureStart) + (cookie[signatureStart] === 'A' ? 'B' : 'A') + cookie.slice(signatureStart + 1);
   assert.equal((await app.inject({ url: '/api/config', headers: { ...anonymous, cookie: tampered } })).statusCode, 401);
+  // Flipping only the last character's spare bits decodes to the same signature, and must still be rejected.
+  const base64url = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const respelled = cookie.slice(0, -1) + base64url[base64url.indexOf(cookie.at(-1)!) ^ 1];
+  assert.equal((await app.inject({ url: '/api/config', headers: { ...anonymous, cookie: respelled } })).statusCode, 401);
   assert.equal((await app.inject({ url: '/api/config', headers: { ...anonymous, cookie: 'studio_session=v1.forged.token' } })).statusCode, 401);
   assert.equal((await app.inject(loginRequest({ ...anonymous, origin: 'https://outside.example' }))).statusCode, 403);
   assert.equal((await stat(join(data, 'auth-salt'))).mode & 0o777, 0o600);

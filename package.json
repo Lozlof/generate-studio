@@ -14,7 +14,9 @@
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.server.json && tsc -p tsconfig.web.json",
     "test": "node --test --test-isolation=none test/*.test.ts",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "service:install": "node scripts/service.ts install",
+    "deploy": "node scripts/service.ts deploy"
   },
   "dependencies": {
     "@fastify/multipart": "10.1.9",
