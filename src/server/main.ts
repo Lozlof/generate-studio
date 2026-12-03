@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { createApp } from './app.ts';
 import { passwordIssue } from './auth.ts';
+import { studioOrigin, studioPort } from '../shared/studio-address.ts';
 
 const dev = process.argv.includes('--dev');
 const webDirectory = dev ? undefined : resolve('dist');
@@ -18,7 +19,7 @@ if (issue) {
 }
 
 process.umask(0o077);
-const origin = 'http://127.0.0.1:3000';
+const origin = studioOrigin;
 const studio = await createApp({
   dataDirectory: resolve('data'),
   webDirectory,
@@ -31,11 +32,11 @@ const studio = await createApp({
 });
 
 try {
-  await studio.app.listen({ host: '127.0.0.1', port: 3000 });
+  await studio.app.listen({ host: '127.0.0.1', port: studioPort });
   await studio.recover();
 } catch (error) {
   const code = (error as { code?: string }).code;
-  console.error(code === 'EADDRINUSE' ? 'Port 3000 is in use. Stop the other server and try again.' : 'Could not start Generate Studio. Check the local data directory.');
+  console.error(code === 'EADDRINUSE' ? 'Port ' + studioPort + ' is in use. Stop the other server and try again.' : 'Could not start Generate Studio. Check the local data directory.');
   await studio.app.close();
   process.exit(1);
 }

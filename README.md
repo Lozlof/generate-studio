@@ -20,7 +20,7 @@ npm run build
 npm start
 ```
 
-Restart the server after changing `.env`. [Recast](http://127.0.0.1:3000/recast) · [Video Edit](http://127.0.0.1:3000/video-edit) · [Images](http://127.0.0.1:3000/images)
+Restart the server after changing `.env`. [Recast](http://127.0.0.1:4300/recast) · [Video Edit](http://127.0.0.1:4300/video-edit) · [Images](http://127.0.0.1:4300/images)
 ---
 
 ## Screenshots

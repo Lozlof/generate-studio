@@ -8,7 +8,7 @@ Use Node.js 24 LTS (24.15 or newer in the 24.x line) or Node.js 26 LTS (26.14 or
 
 1. Run npm ci in the project directory.
 2. Create an API credential in the [Higgsfield console](https://open.higgsfield.ai/api-keys). Create a local .env file with HF_KEY set to the complete copied credential. Omit the Authorization header's Key prefix from the value. You can also set HF_KEY in the server process environment. The app starts with history available when a key is missing.
-3. Set STUDIO_PASSWORD in .env. The studio refuses to start without it. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, or Video Edit. [Local studio](http://127.0.0.1:3000/)
+3. Set STUDIO_PASSWORD in .env. The studio refuses to start without it. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, or Video Edit. [Local studio](http://127.0.0.1:4300/)
 4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). The dev and production servers use the same API port and data directory.
 
 Enter credentials in the local environment. Keep .env, other secret files, and the data directory out of Git. The browser receives only a flag indicating whether a credential is configured.
@@ -57,7 +57,7 @@ Content stores separate copies of accepted uploads and saved AI outputs under `d
 - Closing the browser leaves the worker running. Restarting the server restores pending work and uses saved Higgsfield request IDs to check accepted jobs.
 - If polling or saving pauses, check the displayed issue and select Resume. Resume checks the existing request. Higgsfield may expire unsaved output URLs, so keep the server running until the download has been saved. [Higgsfield retention](https://docs.higgsfield.ai/docs/concepts/billing-and-retention.md)
 - If the studio shows Submission unconfirmed, check the Higgsfield Requests page before starting another paid run.
-- If the server reports a credential error, confirm that the key belongs to the account with model access and API balance, then restart the server. If port 3000 is in use, stop the other process occupying it.
+- If the server reports a credential error, confirm that the key belongs to the account with model access and API balance, then restart the server. If port 4300 is in use, stop the other process occupying it.
 
 ## Maintainer notes
 
