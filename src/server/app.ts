@@ -17,7 +17,7 @@ import { loginPage, loginStyles } from './login-page.ts';
 import { parsePublicOrigin } from './public-origin.ts';
 import { availableJob, openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, summarize, videoOutputAsset } from './jobs.ts';
-import type { DownloadJob, EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
+import type { DownloadJob, EditJob, ImageJob, Job, StoredAsset, TrimJob } from './jobs.ts';
 import { fileName, InputError, inspectReference, inspectVideo } from './media.ts';
 import { createRunway } from './runway.ts';
 import { openUploads, uploadRef } from './uploads.ts';
@@ -25,6 +25,8 @@ import type { Uploads } from './uploads.ts';
 import { registerEditRoutes } from './video-edit-routes.ts';
 import { registerDownloadRoutes } from './download-routes.ts';
 import { createDownloadWorker } from './download-worker.ts';
+import { registerTrimRoutes } from './trim-routes.ts';
+import { createTrimWorker } from './trim-worker.ts';
 import { readOutput } from './yt-dlp.ts';
 import { downloadLimits } from '../shared/downloads.ts';
 import { createEditWorker } from './video-edit-worker.ts';
@@ -48,6 +50,8 @@ type Options = {
   timing?: Parameters<typeof createWorker>[4];
   /** The yt-dlp command. Without it, Downloader asks you to install yt-dlp. */
   ytDlp?: string[];
+  /** The ffmpeg path. Without it, Trim asks you to install ffmpeg. */
+  ffmpeg?: string;
   downloadMaxBytes?: number;
 };
 
@@ -128,6 +132,11 @@ export async function createApp(options: Options) {
   const downloadWorker = ytDlp
     ? createDownloadWorker(store.downloads, downloadFiles.directory, ytDlp, report, content.saveDownload, options.downloadMaxBytes ?? downloadLimits.maxBytes)
     : undefined;
+  const trimFiles = await openJobFiles<TrimJob>(dataDirectory, 'trim-jobs', 'trim-staging', store.trims,
+    (job, directory) => job.uploaded ? content.saveUploads(directory, [job.source], () => store.trims.insert(job)) : Promise.resolve(store.trims.insert(job)));
+  const trimWorker = options.ffmpeg
+    ? createTrimWorker(store.trims, trimFiles.directory, options.ffmpeg, report, content.saveArtifact)
+    : undefined;
   const editWorker = runwayCredential
     ? createEditWorker(store.edits, editFiles.directory, createRunway(runwayCredential, options.runwayTransport), report, options.timing, content.saveArtifact)
     : undefined;
@@ -166,7 +175,7 @@ export async function createApp(options: Options) {
       if (!allowedOrigins.has(request.headers.origin ?? '')) {
         return reply.code(403).send({ error: 'This action must come from the local studio.' });
       }
-      if (/^\/api\/(?:images\/|video-edit\/|downloads\/)?jobs(?:\/|$)/.test(request.routeOptions.url ?? '')) content.requireImported();
+      if (/^\/api\/(?:images\/|video-edit\/|downloads\/|trim\/)?jobs(?:\/|$)/.test(request.routeOptions.url ?? '')) content.requireImported();
     }
   });
 
@@ -223,6 +232,7 @@ export async function createApp(options: Options) {
   registerImageRoutes(app, store.images, imageFiles, imageWorker);
   registerEditRoutes(app, store.edits, editFiles, editWorker, uploads);
   registerDownloadRoutes(app, store.downloads, downloadFiles, downloadWorker, ytDlpVersion);
+  registerTrimRoutes(app, store.trims, trimFiles, trimWorker, uploads, content);
   content.registerRoutes(app);
 
   app.get('/api/config', (): AppConfig => ({
@@ -288,15 +298,15 @@ export async function createApp(options: Options) {
   );
 
   app.addHook('onClose', async () => {
-    await Promise.all([worker?.stop(), imageWorker?.stop(), editWorker?.stop(), downloadWorker?.stop()]);
+    await Promise.all([worker?.stop(), imageWorker?.stop(), editWorker?.stop(), downloadWorker?.stop(), trimWorker?.stop()]);
     store.close();
   });
 
   return {
-    app, store, worker, imageWorker, editWorker, downloadWorker,
+    app, store, worker, imageWorker, editWorker, downloadWorker, trimWorker,
     async recover() {
       // Called after the listener has claimed the loopback port.
-      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover(), downloadFiles.recover(), content.recover(), uploads.sweep()]);
+      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover(), downloadFiles.recover(), trimFiles.recover(), content.recover(), uploads.sweep()]);
       try {
         await content.importJobs(store);
       } catch {
@@ -307,6 +317,7 @@ export async function createApp(options: Options) {
       imageWorker?.start();
       editWorker?.start();
       downloadWorker?.start();
+      trimWorker?.start();
     },
   };
 }

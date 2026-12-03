@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { imageSizeFromFile } from 'image-size/fromFile';
-import { FilePathSource, Input, MP4 } from 'mediabunny';
+import { ALL_FORMATS, FilePathSource, Input, MP4 } from 'mediabunny';
 import { limits } from '../shared/recast.ts';
 import type { VideoInfo } from '../shared/recast.ts';
 import { editDurationIssue, editLimits } from '../shared/video-edit.ts';
@@ -95,6 +95,29 @@ async function inspectMp4(path: string, use: 'recast-source' | 'recast-result' |
   } catch (error) {
     if (error instanceof InputError) throw error;
     throw new InputError('Could not read this MP4. Export it again and retry.');
+  } finally {
+    input.dispose();
+  }
+}
+
+const trimContainers = new Map([['video/mp4', 'mp4'], ['video/quicktime', 'mov'], ['video/webm', 'webm']]);
+
+/** Reads a Trim source: an MP4, MOV, or WebM with a video track, in any codec ffmpeg can decode. */
+export async function inspectTrimSource(path: string) {
+  const input = new Input({ source: new FilePathSource(path), formats: ALL_FORMATS });
+  try {
+    const contentType = (await input.getMimeType()).split(';')[0].trim();
+    const extension = trimContainers.get(contentType);
+    const video = await input.getPrimaryVideoTrack();
+    if (!extension || !video) throw new InputError('Choose an MP4, MOV, or WebM video.');
+    const [seconds, width, height, hdr] = await Promise.all([
+      input.computeDuration(), video.getDisplayWidth(), video.getDisplayHeight(), video.hasHighDynamicRange(),
+    ]);
+    if (!Number.isFinite(seconds) || seconds <= 0 || !width || !height) throw new InputError('The video has an invalid duration or size.');
+    return { info: { seconds, width, height }, contentType, extension, hdr };
+  } catch (error) {
+    if (error instanceof InputError) throw error;
+    throw new InputError('Choose an MP4, MOV, or WebM video.');
   } finally {
     input.dispose();
   }

@@ -12,6 +12,7 @@ import { InputError } from './media.ts';
 
 const extensions = new Map([
   ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'], ['video/mp4', 'mp4'],
+  ['video/quicktime', 'mov'], ['video/webm', 'webm'],
 ]);
 const contentUrl = '/api/content';
 type Capture = { kind: ContentKind; asset: StoredAsset };
@@ -100,6 +101,13 @@ export async function openContentLibrary(root: string, catalog: JobStore['conten
         pause('The result was saved with the job, but could not be copied to Content. Check available storage and select Resume.');
       }
     },
+    /** The file of a ready Content item, for workspaces that start from Content. */
+    contentFile(id: string) {
+      if (!jobIdPattern.test(id)) return undefined;
+      const item = catalog.get(id.toLowerCase());
+      if (!item || item.status !== 'ready') return undefined;
+      return { path: pathFor(item), name: item.name, contentType: item.contentType, kind: item.kind };
+    },
     async saveDownload(directory: string, asset: StoredAsset, ready: () => void, fail: (issue: string) => void) {
       try {
         await capture(directory, [{ kind: 'downloads', asset }], ready);
@@ -112,7 +120,7 @@ export async function openContentLibrary(root: string, catalog: JobStore['conten
       for (const kind of contentKinds) {
         for (const name of await readdir(folder(kind))) {
           const [id, extension, part, extra] = name.split('.');
-          if (!jobIdPattern.test(id) || writing.has(id) || !/^(jpg|png|webp|mp4)$/.test(extension) || extra !== undefined) continue;
+          if (!jobIdPattern.test(id) || writing.has(id) || !/^(jpg|png|webp|mp4|mov|webm)$/.test(extension) || extra !== undefined) continue;
           const item = part === undefined ? catalog.get(id) : undefined;
           if (part === 'part' || (part === undefined && (item?.file !== name || item.kind !== kind))) {
             await rm(join(folder(kind), name), { force: true });

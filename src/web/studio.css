@@ -228,3 +228,52 @@ textarea { width: 100%; min-height: 116px; resize: vertical; padding: 10px; back
   .top-inner { flex-wrap: wrap; padding-block: 10px; gap: 7px; }
   .image-stage { height: clamp(220px, 75vw, 390px); }
 }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.trim-drafting .previews { grid-template-columns: minmax(0, 1fr); }
+.trim-workspace input[type="number"] {
+  width: 100%; min-width: 0; padding: 8px; border: 1px solid #42424e; border-radius: 7px; background: #17181e; color: inherit; font: inherit;
+}
+.trim-workspace input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.trim-workspace .placeholder .history-actions { justify-content: center; }
+.fit-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.fit-badge { padding: 4px 8px; border: 1px solid #5e4b36; border-radius: 999px; background: #2e271e; color: var(--warning); font-size: 12px; }
+.fit-badge.fit-yes { border-color: #3c5a48; background: #1f2b24; color: #a9dcbc; }
+
+/* An iPhone Photos–style trimmer: yellow handles over a filmstrip, dimmed outside the selection. */
+.trimmer { --trim-yellow: #ffd60a; display: flex; align-items: stretch; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
+.trim-play { flex: none; width: 46px; border: 0; border-radius: 9px; background: #2c2d35; color: #fff; font-size: 15px; cursor: pointer; }
+.trim-play:hover:not(:disabled) { background: #393a44; }
+.trim-play:disabled { opacity: .52; cursor: default; }
+.trim-bar { position: relative; flex: 1; min-width: 0; height: 56px; margin-inline: 16px; touch-action: none; user-select: none; cursor: pointer; }
+.trim-filmstrip { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); overflow: hidden; border-radius: 6px; background: #101115; }
+.trim-filmstrip img, .trim-filmstrip span { width: 100%; height: 100%; object-fit: cover; display: block; }
+.trim-filmstrip span { background: #1b1c22; }
+.trim-dim { position: absolute; top: 0; bottom: 0; background: #0b0b0fb8; pointer-events: none; }
+.trim-selection { position: absolute; top: -3px; bottom: -3px; border-block: 3px solid var(--trim-yellow); pointer-events: none; }
+.trim-handle {
+  position: absolute; top: -3px; bottom: -3px; width: 16px; display: grid; place-items: center;
+  background: var(--trim-yellow); color: #3a3000; font-size: 17px; font-weight: 800; line-height: 1;
+  cursor: ew-resize; touch-action: none; pointer-events: auto;
+}
+.trim-handle::before { content: ""; position: absolute; inset: -6px -12px; }
+.trim-handle-start { left: -16px; border-radius: 6px 0 0 6px; }
+.trim-handle-end { right: -16px; border-radius: 0 6px 6px 0; }
+.trim-handle:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.trim-handle[aria-disabled="true"] { opacity: .6; cursor: default; }
+.trim-playhead { position: absolute; top: -6px; bottom: -6px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: #fff; box-shadow: 0 0 3px #000a; pointer-events: none; }
+.content-picker { width: min(900px, calc(100% - 24px)); overflow-y: auto; }
+.content-picker .content-section h3 { margin-bottom: 10px; font-size: 15px; }
+.content-picker .content-section { margin-top: 14px; }
+.picker-choice { cursor: pointer; }
+.studio-nav a { white-space: nowrap; }
+@media (max-width: 720px) {
+  /* On phones: video and trimmer, then the Start and End fields, then job history. */
+  .trim-workspace .review { display: contents; }
+  .trim-workspace .inspector { grid-row: auto; order: 1; }
+  .trim-workspace .history { order: 2; }
+}
+@media (max-width: 520px) {
+  .studio-nav { flex-wrap: wrap; }
+  .studio-nav a { padding: 6px 9px; }
+}

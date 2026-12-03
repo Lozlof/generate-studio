@@ -1,7 +1,6 @@
-import { spawn } from 'node:child_process';
 import { readdir, rename, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { startProcess } from './executables.ts';
 import { createJobRunner } from './job-runner.ts';
 import type { SaveDownload } from './content-library.ts';
 import { outputFile } from './jobs.ts';
@@ -11,7 +10,6 @@ import { fileName, inspectVideo } from './media.ts';
 const downloadName = 'download.mp4';
 const progressPrefix = 'studio-progress ';
 const resultPrefix = 'studio-result ';
-const killGrace = 5000;
 
 /** The fixed yt-dlp arguments. The URL always comes last, after "--", so it can never be read as an option. */
 export function ytDlpArguments(url: string, directory: string, maxBytes: number, node = process.execPath) {
@@ -48,41 +46,23 @@ export function createDownloadWorker(
 
   /** Runs yt-dlp in its own process group so stopping it also stops the ffmpeg processes it starts. */
   function runYtDlp(job: DownloadJob, directory: string, onProgress: (fraction: number) => void) {
-    const child = spawn(command[0], [...command.slice(1), ...ytDlpArguments(job.url, directory, maxBytes)], {
-      cwd: directory, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-    });
     let result: { filepath?: unknown; title?: unknown } | undefined;
     let lastError = '';
-    createInterface({ input: child.stdout }).on('line', line => {
-      if (line.startsWith(progressPrefix)) {
-        const [done, total] = line.slice(progressPrefix.length).split(' ').map(Number);
-        if (done >= 0 && total > 0) onProgress(Math.min(done / total, 1));
-      } else if (line.startsWith(resultPrefix)) {
-        try { result = JSON.parse(line.slice(resultPrefix.length)); } catch { /* Reported as a missing result below. */ }
-      }
-    });
-    createInterface({ input: child.stderr }).on('line', line => {
-      if (line.startsWith('ERROR:')) lastError = line.slice('ERROR:'.length).trim();
-    });
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const signalGroup = (signal: NodeJS.Signals) => {
-      try { if (child.pid) process.kill(-child.pid, signal); } catch { /* Already exited. */ }
-    };
-    const exited = new Promise<number | null>(done => {
-      child.on('error', () => done(null));
-      child.on('close', code => {
-        clearTimeout(timer);
-        done(code);
-      });
-    });
-    return {
-      exited: exited.then(code => ({ code, result, lastError })),
-      stop() {
-        signalGroup('SIGTERM');
-        timer = setTimeout(() => signalGroup('SIGKILL'), killGrace).unref();
+    const child = startProcess([...command, ...ytDlpArguments(job.url, directory, maxBytes)], {
+      cwd: directory,
+      onStdout(line) {
+        if (line.startsWith(progressPrefix)) {
+          const [done, total] = line.slice(progressPrefix.length).split(' ').map(Number);
+          if (done >= 0 && total > 0) onProgress(Math.min(done / total, 1));
+        } else if (line.startsWith(resultPrefix)) {
+          try { result = JSON.parse(line.slice(resultPrefix.length)); } catch { /* Reported as a missing result below. */ }
+        }
       },
-    };
+      onStderr(line) {
+        if (line.startsWith('ERROR:')) lastError = line.slice('ERROR:'.length).trim();
+      },
+    });
+    return { exited: child.exited.then(code => ({ code, result, lastError })), stop: child.stop };
   }
 
   async function clearPartials(directory: string) {

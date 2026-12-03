@@ -8,7 +8,7 @@ Use Node.js 24 LTS (24.15 or newer in the 24.x line) or Node.js 26 LTS (26.14 or
 
 1. Run npm ci in the project directory.
 2. Create an API credential in the [Higgsfield console](https://open.higgsfield.ai/api-keys). Create a local .env file with HF_KEY set to the complete copied credential. Omit the Authorization header's Key prefix from the value. You can also set HF_KEY in the server process environment. The app starts with history available when a key is missing.
-3. Set STUDIO_PASSWORD in .env. The studio refuses to start without it. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, Video Edit, or Downloader. [Local studio](http://127.0.0.1:4300/)
+3. Set STUDIO_PASSWORD in .env. The studio refuses to start without it. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, Video Edit, Downloader, or Trim. [Local studio](http://127.0.0.1:4300/)
 4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). Vite proxies the API to a dev server on 127.0.0.1:4301, which keeps its own jobs, uploads and sign-in salt in `data-dev/` and ignores `PUBLIC_ORIGIN`. Dev can run while the production service is up without touching its data.
 
 Enter credentials in the local environment. Keep .env, other secret files, and the data directory out of Git. The browser receives only a flag indicating whether a credential is configured.
@@ -94,11 +94,23 @@ Open **Downloader**, paste a video link, and select **Save video**. The server r
 - yt-dlp runs in its own process group. Deleting a running download stops it and the ffmpeg processes it started, and removes its partial files. Restarting the studio stops a download and resumes it on the next start.
 - A failed download shows the last `ERROR:` line from yt-dlp and removes its partial files.
 
+## Trim a video
+
+Open **Trim**, then either select **Upload video** (MP4, MOV, or WebM, up to 2 GB) or **Choose from Content** to use any video in Artifacts, Uploads, or Downloads. Drag the yellow handles, or type Start and End in seconds, and select **Play selection** to loop the range. Badges show whether the length fits Recast (4–15 s) and Video Edit (2–30 s). **Save trim** cuts the clip on the server and saves it in the job and in Content › Artifacts as `<source name> (<start>s–<end>s).mp4`.
+
+- ffmpeg must be on the PATH when the studio starts. Without it, Trim says to install ffmpeg and restart.
+- Every trim is re-encoded: `-ss` before `-i` for a fast, frame-accurate start, then H.264 (`libx264 -preset fast -crf 18`, yuv420p, even width and height) with AAC 192 kb/s audio and `+faststart`. The result always meets Recast's and Video Edit's codec requirements. Phone rotation is applied.
+- HDR sources (HLG, as iPhones record, or PQ), detected by Mediabunny, are tone-mapped to standard range with `zscale` and `tonemap=hable`, so they don't look washed out.
+- Uploaded sources are also saved to Content › Uploads. Sources chosen from Content are hard-linked into the job folder (copied if a link isn't possible), so they use no extra space and are unaffected if the Content item is deleted later.
+- The selection must be at least half a second. The server checks the range against the duration it measures itself. An end up to a quarter-second past that duration is treated as the end of the video, because browsers can measure slightly longer.
+- The browser has to play the source to show the trimmer. Desktop Chrome may not play HEVC MOV files from an iPhone; Safari and phones do.
+- One trim runs at a time. A running trim can't be deleted. Restarting the studio stops ffmpeg, and the trim runs again from the start on the next start.
+
 ## Recovery and storage
 
 The server listens on loopback. Back up the entire `data` directory with the server stopped to retain job history, job media, and the Content library together.
 
-Content stores separate copies of accepted uploads, saved AI outputs, and downloaded videos under `data/content/uploads`, `data/content/artifacts`, and `data/content/downloads`. Downloader jobs keep their MP4 in `data/download-jobs`. On upgrade, the studio imports surviving job media once. Use Content to preview, download, or delete library copies. Use job history to delete a job and its copies. To remove the media from both places, delete it in Content and delete the job.
+Content stores separate copies of accepted uploads, saved AI outputs, and downloaded videos under `data/content/uploads`, `data/content/artifacts`, and `data/content/downloads`. Downloader jobs keep their MP4 in `data/download-jobs`, and Trim jobs keep their source and result in `data/trim-jobs`. On upgrade, the studio imports surviving job media once. Use Content to preview, download, or delete library copies. Use job history to delete a job and its copies. To remove the media from both places, delete it in Content and delete the job.
 
 - Closing the browser leaves the worker running. Restarting the server restores pending work and uses saved Higgsfield request IDs to check accepted jobs.
 - If polling or saving pauses, check the displayed issue and select Resume. Resume checks the existing request. Higgsfield may expire unsaved output URLs, so keep the server running until the download has been saved. [Higgsfield retention](https://docs.higgsfield.ai/docs/concepts/billing-and-retention.md)
@@ -115,11 +127,11 @@ Run npm run typecheck, npm test, npm run build, and npm run test:browser. The br
 
 ### Uploads
 
-Recast and Video Edit files go through a chunked, resumable upload API before the job is submitted:
+Recast, Video Edit, and Trim files go through a chunked, resumable upload API before the job is submitted:
 
-- `POST /api/uploads` with `{ size }` creates an upload of up to 200 MB and returns its `id`.
+- `POST /api/uploads` with `{ size }` creates an upload of up to 2 GB and returns its `id`. Each workspace applies its own lower limit when a job claims the upload, such as 200 MB for Video Edit.
 - `PUT /api/uploads/:id?offset=N` with an `application/octet-stream` body writes at most 8 MiB at the current received count. A different offset gets 409 with `received`.
 - `GET /api/uploads/:id` returns `{ size, received }`.
 - The job `PUT` refers to finished uploads as `{ upload, name }`. Submitting moves each file into the job's staging directory, so an upload can be claimed once, and then runs the usual per-file checks and limits.
 
-The browser retries a failed chunk up to five times with backoff, resuming from the received count. It remembers each file's upload, so selecting Generate or Run edit again after a failure resumes rather than restarting. Uploads live in `data/uploads/`. Ones left unclaimed for 24 hours are removed at startup and whenever a new upload starts.
+The browser retries a failed chunk up to five times with backoff, resuming from the received count. It remembers each file's upload, so selecting Generate, Run edit, or Save trim again after a failure resumes rather than restarting. Uploads live in `data/uploads/`. Ones left unclaimed for 24 hours are removed at startup and whenever a new upload starts.

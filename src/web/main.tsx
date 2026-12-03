@@ -9,6 +9,7 @@ import { studioTools } from '../shared/studio-tools.ts';
 import type { ToolPath } from '../shared/studio-tools.ts';
 import { ContentPage } from './content-page.tsx';
 import { DownloaderStudio } from './downloader-studio.tsx';
+import { TrimStudio } from './trim-studio.tsx';
 import { ImageStudio } from './image-studio.tsx';
 import { JobHistory } from './job-history.tsx';
 import { sendingLabel, uploadFiles } from './upload.ts';
@@ -307,6 +308,7 @@ const toolPages: Record<ToolPath, () => ReactNode> = {
   '/video-edit': VideoEditStudio,
   '/images': ImageStudio,
   '/downloader': DownloaderStudio,
+  '/trim': TrimStudio,
 };
 const { pathname } = window.location;
 const selectedTool = studioTools.find(({ path }) => pathname === path || pathname === path + '/');

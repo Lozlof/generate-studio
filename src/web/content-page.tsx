@@ -3,10 +3,10 @@ import { contentKinds } from '../shared/content.ts';
 import type { ContentItem } from '../shared/content.ts';
 import { api, DeleteDialog, deleteItems, StudioHeader } from './studio-ui.tsx';
 
-const sectionNames = { artifacts: 'Artifacts', uploads: 'Uploads', downloads: 'Downloads' } as const;
+export const sectionNames = { artifacts: 'Artifacts', uploads: 'Uploads', downloads: 'Downloads' } as const;
 const emptyText = { artifacts: 'No artifacts yet.', uploads: 'No uploads yet.', downloads: 'No downloads yet.' } as const;
 
-function VideoThumbnail({ url }: { url: string }) {
+export function VideoThumbnail({ url }: { url: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {

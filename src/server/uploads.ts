@@ -65,7 +65,7 @@ export async function openUploads(dataDirectory: string, now: () => number = Dat
       scope.post('/api/uploads', async (request, reply) => {
         const size = (request.body as { size?: unknown } | undefined)?.size;
         if (typeof size !== 'number' || !Number.isInteger(size) || size < 1) throw new InputError('Choose a file that is not empty.');
-        if (size > maxUploadBytes) throw new InputError('Files can be at most 200 MB.', 413);
+        if (size > maxUploadBytes) throw new InputError('Files can be at most 2 GB.', 413);
         await sweep().catch(() => {});
         const id = randomUUID();
         await writeFile(dataPath(id), '', { flag: 'wx', mode: 0o600 });

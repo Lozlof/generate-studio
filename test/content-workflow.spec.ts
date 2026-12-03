@@ -22,13 +22,13 @@ test('opens, downloads, and bulk deletes Content across both grids', async ({ pa
 
     await signInPage(page, origin);
     await page.goto(origin);
-    const paths = ['/content', '/images', '/recast', '/video-edit', '/downloader'];
+    const paths = ['/content', '/images', '/recast', '/video-edit', '/downloader', '/trim'];
     const cards = page.getByRole('main').getByRole('link');
     await expect(cards).toHaveCount(paths.length);
     for (const [index, path] of paths.entries()) await expect(cards.nth(index)).toHaveAttribute('href', path);
     await cards.first().click();
     await expect(page).toHaveURL(origin + '/content');
-    await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Content', 'Images', 'Recast', 'Video Edit', 'Downloader']);
+    await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Content', 'Images', 'Recast', 'Video Edit', 'Downloader', 'Trim']);
 
     const artifacts = page.getByRole('region', { name: 'Artifacts' });
     const uploads = page.getByRole('region', { name: 'Uploads' });

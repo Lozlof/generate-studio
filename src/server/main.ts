@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { createApp } from './app.ts';
 import { passwordIssue } from './auth.ts';
 import { parsePublicOrigin } from './public-origin.ts';
+import { findOnPath } from './executables.ts';
 import { findYtDlp } from './yt-dlp.ts';
 import { devServerOrigin, devServerPort, devWebOrigin, studioOrigin, studioPort } from '../shared/studio-address.ts';
 
@@ -40,6 +41,7 @@ const studio = await createApp({
   bflCredential: process.env.BFL_API_KEY,
   runwayCredential: process.env.RUNWAYML_API_SECRET,
   ytDlp: await findYtDlp().then(path => path ? [path] : undefined),
+  ffmpeg: await findOnPath('ffmpeg'),
 });
 
 try {

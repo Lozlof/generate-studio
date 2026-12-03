@@ -271,5 +271,5 @@ test('migrates an existing Recast and Images database without losing either hist
   assert.equal(reopened.store.get(id)?.prompt, 'Old recast');
   assert.equal(reopened.store.images.get(id)?.prompt, 'Old image');
   assert.deepEqual(reopened.store.edits.list(), []);
-  assert.equal(original.prepare('PRAGMA user_version').get()?.user_version, 5);
+  assert.equal(original.prepare('PRAGMA user_version').get()?.user_version, 6);
 });
