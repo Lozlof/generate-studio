@@ -7,7 +7,7 @@ import type { ToolPath } from '../shared/studio-tools.ts';
 
 export const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-class ApiError extends Error {
+export class ApiError extends Error {
   readonly status: number;
 
   constructor(message: string, status: number) {

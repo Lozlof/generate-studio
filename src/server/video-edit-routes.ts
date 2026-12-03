@@ -1,85 +1,63 @@
 import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { defaultPublicFigureThreshold, editLimits, editPricing, estimateEdit, keyframeTimeIssue } from '../shared/video-edit.ts';
 import type { EditConfig, EditJobDetail, EditJobSummary, PublicFigureThreshold } from '../shared/video-edit.ts';
 import { availableJob } from './job-files.ts';
 import type { openJobFiles } from './job-files.ts';
 import { jobIdPattern, videoOutputAsset } from './jobs.ts';
 import type { EditJob, JobStore, StoredAsset } from './jobs.ts';
-import { fileName, InputError, inspectEditVideo, inspectReference, writeBounded } from './media.ts';
+import { fileName, InputError, inspectEditVideo, inspectReference } from './media.ts';
+import { uploadRef } from './uploads.ts';
+import type { Uploads } from './uploads.ts';
 import type { createEditWorker } from './video-edit-worker.ts';
 
 const jobs = '/api/video-edit/jobs';
 const missingCredential = 'Set RUNWAYML_API_SECRET on the server and restart the studio.';
 
-function parseTimes(raw: string | undefined, count: number, duration: number): number[] {
-  const invalid = 'Enter one timestamp in seconds for each keyframe.';
-  let times: unknown;
-  try { times = JSON.parse(raw ?? '[]'); } catch { throw new InputError(invalid); }
-  if (!Array.isArray(times) || times.length !== count || !times.every(time => typeof time === 'number')) {
-    throw new InputError(invalid);
+async function ingest(body: unknown, directory: string, uploads: Uploads) {
+  const input = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  if (Object.keys(input).some(key => !['prompt', 'publicFigureThreshold', 'source', 'keyframes'].includes(key))) {
+    throw new InputError('The edit request contains an unexpected field.');
   }
-  const issue = keyframeTimeIssue(times, duration);
-  if (issue) throw new InputError(issue);
-  return times;
-}
-
-async function ingest(request: FastifyRequest, directory: string) {
-  let source: StoredAsset | undefined;
-  let prompt: string | undefined;
-  let rawTimes: string | undefined;
-  let publicFigureThreshold: PublicFigureThreshold | undefined;
-  const frames: StoredAsset[] = [];
-  for await (const part of request.parts({
-    limits: {
-      files: editLimits.maxKeyframes + 2, fields: 4, parts: editLimits.maxKeyframes + 5,
-      fileSize: editLimits.sourceBytes + 1, fieldSize: editLimits.promptCharacters * 4 + 1,
-    },
-  })) {
-    if (part.type === 'field') {
-      if (part.valueTruncated || typeof part.value !== 'string') throw new InputError('A form field is too large or invalid.');
-      if (part.fieldname === 'prompt' && prompt === undefined) prompt = part.value.replace(/\r\n?/g, '\n').trim();
-      else if (part.fieldname === 'keyframeTimes' && rawTimes === undefined) rawTimes = part.value;
-      else if (part.fieldname === 'publicFigureThreshold' && publicFigureThreshold === undefined) {
-        if (part.value !== 'low' && part.value !== 'auto') throw new InputError('Choose Low or Auto for public figure moderation.');
-        publicFigureThreshold = part.value;
-      } else throw new InputError('The edit request contains an unexpected field.');
-      continue;
-    }
-
-    if (part.fieldname === 'source' && !source) {
-      const file = 'source.mp4';
-      const bytes = await writeBounded(part.file, join(directory, file), editLimits.sourceBytes, 'Source video');
-      if (part.file.truncated) throw new InputError('Source video exceeds 200 MB.', 413);
-      if (bytes < editLimits.minAssetBytes) throw new InputError('Source video must be at least 512 bytes.');
-      source = { name: fileName(part.filename, file), file, contentType: 'video/mp4' };
-      continue;
-    }
-    if (part.fieldname !== 'keyframes' || frames.length >= editLimits.maxKeyframes) {
-      part.file.resume();
-      throw new InputError('Choose one source video and at most five keyframes.');
-    }
-
-    const prefix = 'keyframe-' + (frames.length + 1);
-    const temporary = join(directory, prefix + '.part');
-    const bytes = await writeBounded(part.file, temporary, editLimits.keyframeBytes, 'Keyframe');
-    if (part.file.truncated) throw new InputError('Keyframes can use up to 10 MiB each.', 413);
-    if (bytes < editLimits.minAssetBytes) throw new InputError('Keyframes must be at least 512 bytes each.');
-    const { extension, contentType } = await inspectReference(temporary);
-    const file = prefix + '.' + extension;
-    await rename(temporary, join(directory, file));
-    frames.push({ name: fileName(part.filename, file), file, contentType });
-  }
-
-  if (!source) throw new InputError('Choose a source video.');
+  const { source, keyframes = [], publicFigureThreshold = defaultPublicFigureThreshold } = input;
+  if (source === undefined) throw new InputError('Choose a source video.');
+  const prompt = typeof input.prompt === 'string' ? input.prompt.replace(/\r\n?/g, '\n').trim() : '';
   if (!prompt || prompt.length > editLimits.promptCharacters) throw new InputError('Enter an edit prompt of at most 1,000 characters.');
-  const sourceInfo = await inspectEditVideo(join(directory, source.file), true);
-  const times = parseTimes(rawTimes, frames.length, sourceInfo.seconds);
-  const keyframes = frames.map((frame, index) => ({ ...frame, seconds: times[index] })).sort((a, b) => a.seconds - b.seconds);
+  if (publicFigureThreshold !== 'low' && publicFigureThreshold !== 'auto') throw new InputError('Choose Low or Auto for public figure moderation.');
+  const choice = 'Choose one source video and at most five keyframes.';
+  if (!Array.isArray(keyframes) || keyframes.length > editLimits.maxKeyframes) throw new InputError(choice);
+  const sourceRef = uploadRef(source, choice);
+  const frameRefs = keyframes.map(frame => uploadRef(frame, choice));
+  const times = keyframes.map(frame => (frame as { seconds?: unknown }).seconds);
+  if (!times.every(time => typeof time === 'number')) throw new InputError('Enter one timestamp in seconds for each keyframe.');
+
+  const file = 'source.mp4';
+  await uploads.claim(sourceRef, join(directory, file), {
+    maxBytes: editLimits.sourceBytes, tooLarge: 'Source video exceeds 200 MB.',
+    minBytes: editLimits.minAssetBytes, tooSmall: 'Source video must be at least 512 bytes.',
+  });
+  const sourceInfo = await inspectEditVideo(join(directory, file), true);
+  const issue = keyframeTimeIssue(times as number[], sourceInfo.seconds);
+  if (issue) throw new InputError(issue);
+
+  const frames: (StoredAsset & { seconds: number })[] = [];
+  for (const [index, ref] of frameRefs.entries()) {
+    const prefix = 'keyframe-' + (index + 1);
+    const temporary = join(directory, prefix + '.part');
+    await uploads.claim(ref, temporary, {
+      maxBytes: editLimits.keyframeBytes, tooLarge: 'Keyframes can use up to 10 MiB each.',
+      minBytes: editLimits.minAssetBytes, tooSmall: 'Keyframes must be at least 512 bytes each.',
+    });
+    const { extension, contentType } = await inspectReference(temporary);
+    const name = prefix + '.' + extension;
+    await rename(temporary, join(directory, name));
+    frames.push({ name: fileName(ref.name, name), file: name, contentType, seconds: times[index] as number });
+  }
   return {
-    source, sourceInfo, keyframes, prompt, estimateCents: estimateEdit(sourceInfo.seconds),
-    publicFigureThreshold: publicFigureThreshold ?? defaultPublicFigureThreshold,
+    source: { name: fileName(sourceRef.name, file), file, contentType: 'video/mp4' }, sourceInfo,
+    keyframes: frames.sort((a, b) => a.seconds - b.seconds), prompt, estimateCents: estimateEdit(sourceInfo.seconds),
+    publicFigureThreshold: publicFigureThreshold as PublicFigureThreshold,
   };
 }
 
@@ -106,6 +84,7 @@ export function registerEditRoutes(
   store: JobStore['edits'],
   files: Awaited<ReturnType<typeof openJobFiles<EditJob>>>,
   worker: ReturnType<typeof createEditWorker> | undefined,
+  uploads: Uploads,
 ) {
   type JobParams = { Params: { id: string } };
   function getJob(id: string) {
@@ -126,9 +105,11 @@ export function registerEditRoutes(
     const existing = store.get(id);
     if (existing) return reply.code(202).send(describe(availableJob(existing)));
     if (!worker) throw new InputError(missingCredential, 503);
-    if (!request.isMultipart()) throw new InputError('Select a local video to edit.', 415);
+    if (request.isMultipart() || !request.body || typeof request.body !== 'object') {
+      throw new InputError('Reload the studio and try again.', 415);
+    }
     const job = await files.create(id, async directory => ({
-      ...await ingest(request, directory), id, createdAt: new Date().toISOString(), status: 'pending',
+      ...await ingest(request.body, directory, uploads), id, createdAt: new Date().toISOString(), status: 'pending',
     }));
     void worker.kick();
     return reply.code(202).send(describe(job));

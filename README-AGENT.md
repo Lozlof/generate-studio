@@ -34,6 +34,7 @@ PUBLIC_ORIGIN=https://studio.example.com
 - Without `PUBLIC_ORIGIN`, the studio rejects every request addressed to another hostname with "Open the studio using its local address."
 - The value must be an `https://` address with no path, and it cannot be a local address. The server prints a setup message and exits if it is invalid.
 - The studio password applies to the public address too. Session cookies issued through it are marked Secure, so browsers only send them over HTTPS.
+- Recast and Video Edit upload files in 8 MiB chunks, so no request comes near the 100 MB request body cap of Cloudflare's Free plan. Images sends its references, at most 30 MiB, in one request. Results and downloads are responses, which the cap does not affect.
 
 ## Run as a service
 
@@ -93,8 +94,19 @@ Content stores separate copies of accepted uploads and saved AI outputs under `d
 
 ## Maintainer notes
 
-The React and Vite client uses the local Fastify API. The server streams multipart media to a staging directory and validates it with Mediabunny and image-size. SQLite holds jobs and their recovery state. The background worker submits one job at a time and atomically places verified downloads into that job's directory.
+The React and Vite client uses the local Fastify API. Images streams multipart media to a staging directory. Recast and Video Edit upload each file first, then submit a JSON job that names the uploads. The server validates media with Mediabunny and image-size. SQLite holds jobs and their recovery state. The background worker submits one job at a time and atomically places verified downloads into that job's directory.
 
 The server uses Higgsfield's shared REST authentication scheme, Authorization: Key, because the platform quickstart and shared auth docs agree. The Object Swap model page also gives a conflicting Bearer example. Obtain signed media upload URLs with POST /files/generate-upload-url, send each file with PUT and the returned headers, then POST video_url, image_urls, prompt, and resolution to /higgsfield/genjutsu-light/object-swap/v1.0. The local job UUID doubles as the Idempotency-Key. Retry an ambiguous submission with the saved body and key for up to 15 minutes. After receiving request_id, use the status endpoint until a terminal response and download video.url on success. Keep all authenticated calls server-side. [REST quickstart](https://open.higgsfield.ai/quick-start), [Authentication](https://docs.higgsfield.ai/docs/authentication.md), [Model reference](https://open.higgsfield.ai/models/higgsfield/genjutsu-light/object-swap/v1.0/api-reference), [Idempotent requests](https://docs.higgsfield.ai/docs/concepts/idempotency.md)
 
 Run npm run typecheck, npm test, npm run build, and npm run test:browser. The browser test uses installed Google Chrome and the built site. Tests use generated geometric fixture media and a fake upstream. Real account access, billing, and recast quality require a separately approved live check.
+
+### Uploads
+
+Recast and Video Edit files go through a chunked, resumable upload API before the job is submitted:
+
+- `POST /api/uploads` with `{ size }` creates an upload of up to 200 MB and returns its `id`.
+- `PUT /api/uploads/:id?offset=N` with an `application/octet-stream` body writes at most 8 MiB at the current received count. A different offset gets 409 with `received`.
+- `GET /api/uploads/:id` returns `{ size, received }`.
+- The job `PUT` refers to finished uploads as `{ upload, name }`. Submitting moves each file into the job's staging directory, so an upload can be claimed once, and then runs the usual per-file checks and limits.
+
+The browser retries a failed chunk up to five times with backoff, resuming from the received count. It remembers each file's upload, so selecting Generate or Run edit again after a failure resumes rather than restarting. Uploads live in `data/uploads/`. Ones left unclaimed for 24 hours are removed at startup and whenever a new upload starts.

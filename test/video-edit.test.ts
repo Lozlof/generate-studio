@@ -13,6 +13,7 @@ import { editDurationIssue, editLimits, estimateEdit } from '../src/shared/video
 import { fixture, simulatedClock } from './provider-fixture.ts';
 import { runwayFixture, runwayKey, runwayOrigin, runwayResult, runwaySubmit, runwayTaskId, runwayTaskUrl } from './runway-fixture.ts';
 import { signIn, testPassword } from './auth-fixture.ts';
+import { uploadRef } from './upload-fixture.ts';
 
 const origin = 'http://127.0.0.1:3000';
 const headers: Record<string, string> = { host: new URL(origin).host, origin };
@@ -27,6 +28,7 @@ async function setup(t: TestContext, transport?: typeof fetch) {
       runwayTransport: next ?? undefined, timing: simulatedClock(),
     });
     headers.cookie = await signIn(studio.app, headers);
+    current = studio.app;
     return studio;
   };
   const close = async () => {
@@ -40,17 +42,21 @@ async function setup(t: TestContext, transport?: typeof fetch) {
   return { root, studio: await start(), start, close };
 }
 
+let current: Awaited<ReturnType<typeof createApp>>['app'];
+
 async function payload({ source = 'vertical.mp4', prompt = 'Paint the sponsor URL on the background wall.', frames = [], times = '[]', publicFigureThreshold }: {
   source?: string; prompt?: string; frames?: string[]; times?: string; publicFigureThreshold?: string;
 } = {}) {
-  const form = new FormData();
-  form.append('source', new Blob([await readFile(fixture(source))], { type: 'video/mp4' }), source);
-  form.append('prompt', prompt);
-  for (const file of frames) form.append('keyframes', new Blob([await readFile(fixture(file))]), file);
-  form.append('keyframeTimes', times);
-  if (publicFigureThreshold !== undefined) form.append('publicFigureThreshold', publicFigureThreshold);
-  const response = new Response(form);
-  return { headers: { ...headers, 'content-type': response.headers.get('content-type')! }, payload: Buffer.from(await response.arrayBuffer()) };
+  const seconds = JSON.parse(times) as unknown[];
+  const keyframes = [];
+  for (const [index, file] of frames.entries()) keyframes.push({ ...await uploadRef(current, headers, file), seconds: seconds[index] });
+  return {
+    headers,
+    payload: {
+      source: await uploadRef(current, headers, source), prompt, keyframes,
+      ...publicFigureThreshold === undefined ? {} : { publicFigureThreshold },
+    },
+  };
 }
 
 function waitForShutdown(signal: AbortSignal): Promise<Response> {

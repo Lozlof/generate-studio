@@ -5,7 +5,7 @@ import staticFiles from '@fastify/static';
 import Fastify, { LogController } from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import { estimateCost, isResolution, limits, listRates, resolutions } from '../shared/recast.ts';
-import type { AppConfig, Resolution } from '../shared/recast.ts';
+import type { AppConfig } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
 import { openAuth, readSessionCookie, sessionCookie } from './auth.ts';
 import { createHiggsfield } from './higgsfield.ts';
@@ -18,8 +18,10 @@ import { parsePublicOrigin } from './public-origin.ts';
 import { availableJob, openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, summarize, videoOutputAsset } from './jobs.ts';
 import type { EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
-import { fileName, InputError, inspectReference, inspectVideo, writeBounded } from './media.ts';
+import { fileName, InputError, inspectReference, inspectVideo } from './media.ts';
 import { createRunway } from './runway.ts';
+import { openUploads, uploadRef } from './uploads.ts';
+import type { Uploads } from './uploads.ts';
 import { registerEditRoutes } from './video-edit-routes.ts';
 import { createEditWorker } from './video-edit-worker.ts';
 import { createWorker } from './worker.ts';
@@ -47,57 +49,38 @@ function serverCredential(value: string | undefined) {
   return trimmed && /^[\x21-\x7e]+$/.test(trimmed) ? trimmed : undefined;
 }
 
-async function ingest(request: FastifyRequest, directory: string) {
-  let source: StoredAsset | undefined;
-  const references: StoredAsset[] = [];
-  let prompt: string | undefined;
-  let resolution: Resolution | undefined;
-  const parts = request.parts({
-    limits: {
-      files: limits.maxReferences + 2,
-      fields: 3,
-      parts: limits.maxReferences + 4,
-      fileSize: limits.sourceBytes + 1,
-      fieldSize: limits.promptCharacters * 4,
-    },
-  });
-
-  for await (const part of parts) {
-    if (part.type === 'field') {
-      if (part.valueTruncated || typeof part.value !== 'string') throw new InputError('A form field is too large or invalid.');
-      if (part.fieldname === 'prompt' && prompt === undefined && part.value.length <= limits.promptCharacters) {
-        prompt = part.value.trim();
-      } else if (part.fieldname === 'resolution' && resolution === undefined && isResolution(part.value)) {
-        resolution = part.value;
-      } else {
-        throw new InputError('Enter a prompt of at most 10,000 characters and select a supported resolution.');
-      }
-      continue;
-    }
-
-    if (part.fieldname === 'source' && !source) {
-      const file = 'source.mp4';
-      await writeBounded(part.file, join(directory, file), limits.sourceBytes, 'Source video');
-      if (part.file.truncated) throw new InputError('Source video exceeds the file size limit.', 413);
-      source = { name: fileName(part.filename, file), file, contentType: 'video/mp4' };
-    } else if (part.fieldname === 'references' && references.length < limits.maxReferences) {
-      const prefix = 'reference-' + (references.length + 1);
-      const temporary = join(directory, prefix + '.part');
-      await writeBounded(part.file, temporary, limits.referenceBytes, 'Reference image');
-      if (part.file.truncated) throw new InputError('Reference image exceeds the file size limit.', 413);
-      const { extension, contentType } = await inspectReference(temporary);
-      const file = prefix + '.' + extension;
-      await rename(temporary, join(directory, file));
-      references.push({ name: fileName(part.filename, file), file, contentType });
-    } else {
-      part.file.resume();
-      throw new InputError('Choose one source video and at most eight reference images.');
-    }
+async function ingest(body: unknown, directory: string, uploads: Uploads) {
+  const input = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  if (Object.keys(input).some(key => !['prompt', 'resolution', 'source', 'references'].includes(key))) {
+    throw new InputError('The Recast request contains an unexpected field.');
   }
+  const { prompt, resolution, source, references } = input;
+  if (source === undefined || !Array.isArray(references) || !references.length || resolution === undefined) {
+    throw new InputError('Choose a source video, references, and an output resolution.');
+  }
+  if ((prompt !== undefined && (typeof prompt !== 'string' || prompt.length > limits.promptCharacters)) || !isResolution(resolution)) {
+    throw new InputError('Enter a prompt of at most 10,000 characters and select a supported resolution.');
+  }
+  const choice = 'Choose one source video and at most eight reference images.';
+  if (references.length > limits.maxReferences) throw new InputError(choice);
+  const sourceRef = uploadRef(source, choice);
+  const referenceRefs = references.map(reference => uploadRef(reference, choice));
 
-  if (!source || !references.length || !resolution) throw new InputError('Choose a source video, references, and an output resolution.');
-  const sourceInfo = await inspectVideo(join(directory, source.file), true);
-  return { source, sourceInfo, references, resolution, prompt: prompt ?? '' };
+  const file = 'source.mp4';
+  await uploads.claim(sourceRef, join(directory, file), { maxBytes: limits.sourceBytes, tooLarge: 'Source video exceeds the file size limit.' });
+  const stored: StoredAsset = { name: fileName(sourceRef.name, file), file, contentType: 'video/mp4' };
+  const sourceInfo = await inspectVideo(join(directory, file), true);
+  const storedReferences: StoredAsset[] = [];
+  for (const [index, ref] of referenceRefs.entries()) {
+    const prefix = 'reference-' + (index + 1);
+    const temporary = join(directory, prefix + '.part');
+    await uploads.claim(ref, temporary, { maxBytes: limits.referenceBytes, tooLarge: 'Reference image exceeds the file size limit.' });
+    const { extension, contentType } = await inspectReference(temporary);
+    const name = prefix + '.' + extension;
+    await rename(temporary, join(directory, name));
+    storedReferences.push({ name: fileName(ref.name, name), file: name, contentType });
+  }
+  return { source: stored, sourceInfo, references: storedReferences, resolution, prompt: typeof prompt === 'string' ? prompt.trim() : '' };
 }
 
 export async function createApp(options: Options) {
@@ -117,6 +100,7 @@ export async function createApp(options: Options) {
   });
   const store = openJobs(dataDirectory);
   const content = await openContentLibrary(dataDirectory, store.content);
+  const uploads = await openUploads(dataDirectory, options.timing?.now);
   const files = await openJobFiles<Job>(dataDirectory, 'jobs', 'staging', store,
     (job, directory) => content.saveUploads(directory, recastUploads(job), () => store.insert(job)));
   const imageFiles = await openJobFiles<ImageJob>(dataDirectory, 'image-jobs', 'image-staging', store.images,
@@ -221,8 +205,9 @@ export async function createApp(options: Options) {
       app.get(path + '/', (_request, reply) => reply.redirect(path));
     }
   }
+  await uploads.registerRoutes(app);
   registerImageRoutes(app, store.images, imageFiles, imageWorker);
-  registerEditRoutes(app, store.edits, editFiles, editWorker);
+  registerEditRoutes(app, store.edits, editFiles, editWorker, uploads);
   content.registerRoutes(app);
 
   app.get('/api/config', (): AppConfig => ({
@@ -247,9 +232,11 @@ export async function createApp(options: Options) {
     const existing = store.get(id);
     if (existing) return reply.code(202).send(describe(availableJob(existing)));
     if (!worker) throw new InputError('Set HF_KEY on the server and restart the studio.', 503);
-    if (!request.isMultipart()) throw new InputError('Select local files to generate a video.', 415);
+    if (request.isMultipart() || !request.body || typeof request.body !== 'object') {
+      throw new InputError('Reload the studio and try again.', 415);
+    }
     const job = await files.create(id, async directory => {
-      const input = await ingest(request, directory);
+      const input = await ingest(request.body, directory, uploads);
       return {
         ...input, id, createdAt: new Date().toISOString(), status: 'pending',
         estimate: estimateCost(input.sourceInfo.seconds, listRates[input.resolution]),
@@ -294,7 +281,7 @@ export async function createApp(options: Options) {
     app, store, worker, imageWorker, editWorker,
     async recover() {
       // Called after the listener has claimed the loopback port.
-      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover(), content.recover()]);
+      await Promise.all([files.recover(), imageFiles.recover(), editFiles.recover(), content.recover(), uploads.sweep()]);
       try {
         await content.importJobs(store);
       } catch {

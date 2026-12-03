@@ -10,6 +10,7 @@ import type { ToolPath } from '../shared/studio-tools.ts';
 import { ContentPage } from './content-page.tsx';
 import { ImageStudio } from './image-studio.tsx';
 import { JobHistory } from './job-history.tsx';
+import { sendingLabel, uploadFiles } from './upload.ts';
 import { VideoEditStudio } from './video-edit-studio.tsx';
 import { api, JobBadge, StudioHeader, useJobHistory, usePreviewFiles, VideoCard, VideoPlaceholder as Placeholder } from './studio-ui.tsx';
 import './studio.css';
@@ -32,6 +33,7 @@ function RecastStudio() {
   const [resolution, setResolution] = useState<Resolution>('480p');
   const [actionIssue, setActionIssue] = useState('');
   const [sending, setSending] = useState(false);
+  const [progress, setProgress] = useState<number>();
   const attempting = useRef(false);
   const draftId = useRef<string | undefined>(undefined);
   const sourceInput = useRef<HTMLInputElement>(null);
@@ -92,15 +94,15 @@ function RecastStudio() {
     setActionIssue('');
     const id = draftId.current ?? crypto.randomUUID();
     draftId.current = id;
-    const form = new FormData();
-    form.append('prompt', prompt);
-    form.append('resolution', resolution);
-    form.append('source', clip);
-    for (const reference of references) form.append('references', reference);
     try {
+      setProgress(0);
+      const [source, ...referenceUploads] = await uploadFiles([clip, ...references], setProgress);
       let detail: JobDetail;
       try {
-        detail = await api<JobDetail>('jobs/' + id, { method: 'PUT', body: form });
+        detail = await api<JobDetail>('jobs/' + id, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt, resolution, source, references: referenceUploads }),
+        });
       } catch (error) {
         const existing = await api<JobDetail>('jobs/' + id).catch(() => undefined);
         if (!existing) throw error;
@@ -118,6 +120,7 @@ function RecastStudio() {
     } finally {
       attempting.current = false;
       setSending(false);
+      setProgress(undefined);
     }
   }
 
@@ -261,7 +264,7 @@ function RecastStudio() {
                   <div className="estimate"><span>Estimated cost</span><strong>{estimated === undefined ? '—' : '≈' + money(estimated)}</strong></div>
                   {config && !config.configured && <p className="banner">Set <code>HF_KEY</code> and restart the studio to generate.</p>}
                   {actionIssue && <p className="banner" role="alert">{actionIssue}</p>}
-                  <button type="submit" className="button primary" disabled={!willGenerate || sending}>{sending ? 'Saving job…' : 'Generate video'}</button>
+                  <button type="submit" className="button primary" disabled={!willGenerate || sending}>{sending ? sendingLabel(progress) : 'Generate video'}</button>
                   <p className="hint terms">Generate sends the selected files to Higgsfield and uses your API balance.</p>
                 </div>
               </form>

@@ -8,6 +8,7 @@ import {
 } from '../shared/video-edit.ts';
 import type { EditConfig, EditJobDetail, EditJobSummary, EditStatus, PublicFigureThreshold } from '../shared/video-edit.ts';
 import { JobHistory } from './job-history.tsx';
+import { sendingLabel, uploadFiles } from './upload.ts';
 import { api, JobBadge, StudioHeader, useJobHistory, usePreviewFiles, VideoCard, VideoPlaceholder } from './studio-ui.tsx';
 
 const prefix = 'video-edit/';
@@ -97,6 +98,7 @@ export function VideoEditStudio() {
   const [publicFigureThreshold, setPublicFigureThreshold] = useState<PublicFigureThreshold>(defaultPublicFigureThreshold);
   const [issue, setIssue] = useState('');
   const [sending, setSending] = useState(false);
+  const [progress, setProgress] = useState<number>();
   const sourceInput = useRef<HTMLInputElement>(null);
   const frameInput = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -166,16 +168,16 @@ export function VideoEditStudio() {
     const id = draftId.current ?? crypto.randomUUID();
     draftId.current = id;
     const path = prefix + 'jobs/' + id;
-    const form = new FormData();
-    form.append('source', clip);
-    form.append('prompt', prompt);
-    form.append('publicFigureThreshold', publicFigureThreshold);
-    form.append('keyframeTimes', JSON.stringify(times));
-    for (const frame of frames) form.append('keyframes', frame.file);
     try {
+      setProgress(0);
+      const [source, ...frameUploads] = await uploadFiles([clip, ...frames.map(frame => frame.file)], setProgress);
+      const keyframes = frameUploads.map((upload, index) => ({ ...upload, seconds: times[index] }));
       let job: EditJobDetail;
       try {
-        job = await api<EditJobDetail>(path, { method: 'PUT', body: form });
+        job = await api<EditJobDetail>(path, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source, prompt, publicFigureThreshold, keyframes }),
+        });
       } catch (error) {
         const existing = await api<EditJobDetail>(path).catch(() => undefined);
         if (!existing) throw error;
@@ -195,6 +197,7 @@ export function VideoEditStudio() {
     } finally {
       attempting.current = false;
       setSending(false);
+      setProgress(undefined);
     }
   }
 
@@ -305,7 +308,7 @@ export function VideoEditStudio() {
                 <div className="estimate"><span>Estimated cost</span><strong>{estimate === undefined ? '—' : '≈' + money(estimate)}</strong></div>
                 {config && !config.configured && <p className="banner">Set <code>RUNWAYML_API_SECRET</code> and restart the studio to run edits.</p>}
                 {issue && <p className="banner" role="alert">{issue}</p>}
-                <button type="submit" className="button primary" disabled={!canRun || sending}>{sending ? 'Saving job…' : 'Run edit'}</button>
+                <button type="submit" className="button primary" disabled={!canRun || sending}>{sending ? sendingLabel(progress) : 'Run edit'}</button>
                 <p className="hint terms">Run edit sends your clip and keyframes to Runway and uses your API balance.</p>
               </div>
             </form>}

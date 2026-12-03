@@ -12,6 +12,7 @@ import { imageDefaults } from '../src/shared/images.ts';
 import { bflFixture, bflKey, bflSubmit } from './bfl-fixture.ts';
 import { histories, seedHistory } from './history-fixture.ts';
 import { fixture, providerFixture, simulatedClock, testCredential } from './provider-fixture.ts';
+import { uploadRef } from './upload-fixture.ts';
 import { runwayFixture, runwayTaskId, runwayKey } from './runway-fixture.ts';
 import { signIn, testPassword } from './auth-fixture.ts';
 
@@ -41,20 +42,22 @@ async function setup(t: TestContext) {
 }
 
 async function submit(studio: Studio, workspace: Workspace, id: string, sourceName = 'Source.mp4') {
-  const form = new FormData();
-  form.append('prompt', 'Change the background.');
-  const still = new Blob([await readFile(fixture('flux-reference.png'))], { type: 'image/png' });
-  form.append(workspace === 'video-edit' ? 'keyframes' : 'references', still, 'shared photo.png');
+  const url = histories[workspace].url + '/' + id;
   if (workspace === 'images') {
+    const form = new FormData();
+    form.append('prompt', 'Change the background.');
+    form.append('references', new Blob([await readFile(fixture('flux-reference.png'))], { type: 'image/png' }), 'shared photo.png');
     form.append('settings', JSON.stringify(imageDefaults));
-  } else {
-    form.append('source', new Blob([await readFile(fixture('vertical.mp4'))], { type: 'video/mp4' }), sourceName);
-    if (workspace === 'recast') form.append('resolution', '480p');
-    else form.append('keyframeTimes', '[0]');
+    const body = new Response(form);
+    return studio.app.inject({ method: 'PUT', url,
+      headers: { ...headers, 'content-type': body.headers.get('content-type')! }, payload: Buffer.from(await body.arrayBuffer()) });
   }
-  const body = new Response(form);
-  return studio.app.inject({ method: 'PUT', url: histories[workspace].url + '/' + id,
-    headers: { ...headers, 'content-type': body.headers.get('content-type')! }, payload: Buffer.from(await body.arrayBuffer()) });
+  const still = await uploadRef(studio.app, headers, 'flux-reference.png', 'shared photo.png');
+  const source = await uploadRef(studio.app, headers, 'vertical.mp4', sourceName);
+  const payload = workspace === 'recast'
+    ? { prompt: 'Change the background.', resolution: '480p', source, references: [still] }
+    : { prompt: 'Change the background.', source, keyframes: [{ ...still, seconds: 0 }] };
+  return studio.app.inject({ method: 'PUT', url, headers, payload });
 }
 
 async function list(studio: Studio): Promise<ContentItem[]> {

@@ -10,6 +10,7 @@ import { createApp } from '../src/server/app.ts';
 import { passwordIssue } from '../src/server/auth.ts';
 import { parsePublicOrigin } from '../src/server/public-origin.ts';
 import { loginRequest, signIn, testPassword } from './auth-fixture.ts';
+import { uploadBuffer } from './upload-fixture.ts';
 import { seedHistory } from './history-fixture.ts';
 import { fixture, simulatedClock } from './provider-fixture.ts';
 
@@ -52,17 +53,21 @@ test('blocks every page, asset, API route and upload until the browser signs in'
   await unauthorized({ url: '/api/content', headers: anonymous });
   await unauthorized({ method: 'DELETE', url: seeded.endpoint, headers: anonymous });
 
-  const form = new FormData();
-  form.append('prompt', 'Swap the subject.');
-  form.append('resolution', '480p');
-  form.append('source', new Blob([await readFile(fixture('vertical.mp4'))], { type: 'video/mp4' }), 'vertical.mp4');
-  const body = new Response(form);
+  const video = await readFile(fixture('vertical.mp4'));
+  await unauthorized({ method: 'POST', url: '/api/uploads', headers: anonymous, payload: { size: video.length } });
+  const upload = await uploadBuffer(app, { ...anonymous, cookie: await signIn(app, anonymous) }, video);
+  await unauthorized({ url: '/api/uploads/' + upload, headers: anonymous });
   await unauthorized({
-    method: 'PUT', url: '/api/jobs/' + randomUUID(),
-    headers: { ...anonymous, 'content-type': body.headers.get('content-type')! }, payload: Buffer.from(await body.arrayBuffer()),
+    method: 'PUT', url: '/api/uploads/' + upload + '?offset=0',
+    headers: { ...anonymous, 'content-type': 'application/octet-stream' }, payload: video,
+  });
+  await unauthorized({
+    method: 'PUT', url: '/api/jobs/' + randomUUID(), headers: anonymous,
+    payload: { prompt: 'Swap the subject.', resolution: '480p', source: { upload, name: 'vertical.mp4' }, references: [] },
   });
   assert.deepEqual(studio.store.list().map(job => job.id), [seeded.id]);
   assert.deepEqual((await readdir(join(data, 'staging'))).filter(name => name !== seeded.id), []);
+  assert.deepEqual(await readdir(join(data, 'uploads')), [upload + '.json', upload + '.upload'].sort());
 
   const page = await app.inject({ url: '/images', headers: anonymous });
   assert.equal(page.statusCode, 303);

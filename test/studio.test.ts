@@ -10,6 +10,7 @@ import { inspectVideo } from '../src/server/media.ts';
 import { aspectLabel, estimateCost, limits } from '../src/shared/recast.ts';
 import { finished, fixture, modelPath, providerFixture, providerId, providerOrigin, simulatedClock, testCredential } from './provider-fixture.ts';
 import { signIn, testPassword } from './auth-fixture.ts';
+import { uploadRef } from './upload-fixture.ts';
 
 const origin = 'http://127.0.0.1:3000';
 const headers: Record<string, string> = { host: new URL(origin).host, origin };
@@ -23,6 +24,7 @@ async function setup(t: TestContext, transport?: typeof fetch) {
       credential: next ? testCredential : undefined, timing: simulatedClock(),
     });
     headers.cookie = await signIn(studio.app, headers);
+    current = studio.app;
     return studio;
   };
   const close = async () => {
@@ -36,19 +38,14 @@ async function setup(t: TestContext, transport?: typeof fetch) {
   return { root, studio: await start(), start, close };
 }
 
-async function payload(source = 'vertical.mp4', reference?: Blob, includeSecondReference = false) {
-  const form = new FormData();
-  form.append('prompt', 'Swap the subject.');
-  form.append('resolution', '480p');
-  form.append('source', new Blob([await readFile(fixture(source))], { type: 'video/mp4' }), source);
-  form.append('references', reference ?? new Blob([await readFile(fixture('reference.png'))], { type: 'image/png' }), 'reference.png');
-  if (includeSecondReference) {
-    form.append('references', new Blob([await readFile(fixture('reference.jpg'))], { type: 'image/jpeg' }), 'side.jpg');
-  }
-  const response = new Response(form);
+let current: Awaited<ReturnType<typeof createApp>>['app'];
+
+async function payload(source = 'vertical.mp4', reference?: Uint8Array, includeSecondReference = false) {
+  const references = [await uploadRef(current, headers, reference ?? 'reference.png', 'reference.png')];
+  if (includeSecondReference) references.push(await uploadRef(current, headers, 'reference.jpg', 'side.jpg'));
   return {
-    headers: { ...headers, 'content-type': response.headers.get('content-type')! },
-    payload: Buffer.from(await response.arrayBuffer()),
+    headers,
+    payload: { prompt: 'Swap the subject.', resolution: '480p', source: await uploadRef(current, headers, source), references },
   };
 }
 
@@ -75,10 +72,10 @@ test('validates media and origin before creating a job and ignores missing crede
   assert.equal(lowFps.statusCode, 400);
   assert.match(lowFps.json().error, /at least 16 FPS/);
   assert.equal((await app.inject({
-    method: 'PUT', url, ...await payload('vertical.mp4', new Blob(['not an image'], { type: 'image/png' })),
+    method: 'PUT', url, ...await payload('vertical.mp4', Buffer.from('not an image')),
   })).statusCode, 400);
   assert.equal((await app.inject({
-    method: 'PUT', url, ...await payload('vertical.mp4', new Blob([new Uint8Array(limits.referenceBytes + 1)], { type: 'image/png' })),
+    method: 'PUT', url, ...await payload('vertical.mp4', new Uint8Array(limits.referenceBytes + 1)),
   })).statusCode, 413);
   assert.deepEqual(store.list(), []);
   assert.deepEqual(await readdir(join(root, 'staging')), []);
