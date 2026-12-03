@@ -7,7 +7,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/api': 'http://127.0.0.1:3000' },
+    proxy: { '/api': 'http://127.0.0.1:3000', '/login': 'http://127.0.0.1:3000' },
     fs: {
       deny: [
         '.env', '.env.*', '*.env.*', '*.{env,key,pem,p12,pfx}', '.npmrc', 'credentials', 'credentials.json',

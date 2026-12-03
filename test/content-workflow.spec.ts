@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApp } from '../src/server/app.ts';
+import { signInPage, testPassword } from './auth-fixture.ts';
 import { seedHistory } from './history-fixture.ts';
 import { fixture } from './provider-fixture.ts';
 
@@ -10,7 +11,7 @@ test('opens, downloads, and bulk deletes Content across both grids', async ({ pa
   const port = 3480 + info.workerIndex;
   const origin = 'http://127.0.0.1:' + port;
   const root = await mkdtemp(join(tmpdir(), 'generate-studio-content-browser-'));
-  const studio = await createApp({ dataDirectory: root, origin, webDirectory: resolve('dist') });
+  const studio = await createApp({ password: testPassword, dataDirectory: root, origin, webDirectory: resolve('dist') });
   try {
     await studio.app.listen({ host: '127.0.0.1', port });
     const image = await seedHistory(studio, root, 'images', 'Library image');
@@ -19,6 +20,7 @@ test('opens, downloads, and bulk deletes Content across both grids', async ({ pa
     studio.store.content.recordImport('');
     await studio.recover();
 
+    await signInPage(page, origin);
     await page.goto(origin);
     const paths = ['/content', '/images', '/recast', '/video-edit'];
     const cards = page.getByRole('main').getByRole('link');

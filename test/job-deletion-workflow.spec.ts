@@ -3,13 +3,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApp } from '../src/server/app.ts';
+import { signInPage, testPassword } from './auth-fixture.ts';
 import { histories, seedHistory } from './history-fixture.ts';
 
 test('confirms bulk deletion, keeps failed selections, and refreshes previews across tabs', async ({ page, context }, info) => {
   const port = 3460 + info.workerIndex;
   const origin = 'http://127.0.0.1:' + port;
   const root = await mkdtemp(join(tmpdir(), 'generate-studio-deletion-browser-'));
-  const studio = await createApp({ dataDirectory: root, origin, webDirectory: resolve('dist') });
+  const studio = await createApp({ password: testPassword, dataDirectory: root, origin, webDirectory: resolve('dist') });
   try {
     await studio.app.listen({ host: '127.0.0.1', port });
     await studio.recover();
@@ -19,6 +20,7 @@ test('confirms bulk deletion, keeps failed selections, and refreshes previews ac
     await seedHistory(studio, root, 'recast', 'Keep clip');
     await seedHistory(studio, root, 'recast', 'Queued clip', 'pending');
 
+    await signInPage(page, origin);
     const other = await context.newPage();
     await other.goto(origin + '/recast');
     await other.getByRole('button', { name: /^Previewed clip/ }).click();

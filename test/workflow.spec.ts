@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApp } from '../src/server/app.ts';
+import { signInPage, testPassword } from './auth-fixture.ts';
 import { fixture, providerFixture, testCredential } from './provider-fixture.ts';
 
 test('recasts a local clip, downloads it, and finds it after restart', async ({ page }, info) => {
@@ -12,7 +13,7 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
   const upstream = providerFixture();
   const start = async () => {
     const studio = await createApp({
-      dataDirectory, origin, webDirectory: resolve('dist'), credential: testCredential, transport: upstream.transport,
+      password: testPassword, dataDirectory, origin, webDirectory: resolve('dist'), credential: testCredential, transport: upstream.transport,
     });
     await studio.app.listen({ host: '127.0.0.1', port });
     await studio.recover();
@@ -21,6 +22,7 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
   let studio: Awaited<ReturnType<typeof start>> | undefined;
   try {
     studio = await start();
+    await signInPage(page, origin);
     await page.goto(origin);
     await expect(page.getByRole('heading', { name: 'Tools', exact: true })).toBeVisible();
     await page.getByRole('main').getByRole('link', { name: /^Recast\b/ }).click();

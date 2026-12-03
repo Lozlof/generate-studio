@@ -7,11 +7,13 @@ import type { FastifyRequest } from 'fastify';
 import { estimateCost, isResolution, limits, listRates, resolutions } from '../shared/recast.ts';
 import type { AppConfig, Resolution } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
+import { openAuth, readSessionCookie, sessionCookie } from './auth.ts';
 import { createHiggsfield } from './higgsfield.ts';
 import { createBfl } from './bfl.ts';
 import { editUploads, openContentLibrary, recastUploads } from './content-library.ts';
 import { registerImageRoutes } from './image-routes.ts';
 import { createImageWorker } from './image-worker.ts';
+import { loginPage, loginStyles } from './login-page.ts';
 import { availableJob, openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, summarize, videoOutputAsset } from './jobs.ts';
 import type { EditJob, ImageJob, Job, StoredAsset } from './jobs.ts';
@@ -24,6 +26,8 @@ import { createWorker } from './worker.ts';
 type Options = {
   dataDirectory: string;
   origin: string;
+  /** The studio password. Every request needs a session signed with it. */
+  password: string;
   devOrigin?: string;
   webDirectory?: string;
   credential?: string;
@@ -99,6 +103,7 @@ export async function createApp(options: Options) {
   const bflCredential = serverCredential(options.bflCredential);
   const runwayCredential = serverCredential(options.runwayCredential);
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const auth = await openAuth(dataDirectory, options.password, options.timing?.now ?? Date.now);
 
   const app = Fastify({
     logger: { level: 'warn' },
@@ -125,6 +130,9 @@ export async function createApp(options: Options) {
     : undefined;
   const allowedOrigins = new Set([options.origin, ...(options.devOrigin ? [options.devOrigin] : [])]);
   const allowedHosts = new Set([...allowedOrigins].map(origin => new URL(origin).host));
+  const pagePaths = new Set<string>(['/', ...studioTools.map(tool => tool.path)]);
+  const pagePath = (value: unknown) => typeof value === 'string' && pagePaths.has(value) ? value : '/';
+  const publicPaths = new Set(['/login', '/login.css']);
 
   app.addHook('onRequest', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff');
@@ -136,6 +144,17 @@ export async function createApp(options: Options) {
     }
     if (!allowedHosts.has(request.headers.host ?? '')) {
       return reply.code(403).send({ error: 'Open the studio using its local address.' });
+    }
+    const path = request.url.split('?')[0];
+    if (!publicPaths.has(path)) {
+      const token = readSessionCookie(request.headers.cookie);
+      const reading = request.method === 'GET' || request.method === 'HEAD';
+      if (!auth.verify(token)) {
+        if (path.startsWith('/api/') || !reading) return reply.code(401).send({ error: 'Sign in to the studio again.' });
+        return reply.redirect('/login' + (pagePaths.has(path) ? '?next=' + encodeURIComponent(path) : ''), 303);
+      }
+      // Renew the session on each page load so a browser in regular use stays signed in.
+      if (reading && pagePaths.has(path)) reply.header('Set-Cookie', sessionCookie(token!));
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       if (!allowedOrigins.has(request.headers.origin ?? '')) {
@@ -156,7 +175,37 @@ export async function createApp(options: Options) {
     return reply.code(500).send({ error: 'The studio could not complete the request. Check available storage and try again.' });
   });
 
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 4096 },
+    (_request, body, done) => done(null, new URLSearchParams(String(body))));
   await app.register(multipart);
+
+  // Browsers send "Origin: null" on form posts from a no-referrer page, so the login form
+  // uses same-origin. Its POST then carries the real origin for the local origin check.
+  const loginHeaders = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin' };
+  type LoginQuery = { Querystring: { next?: string } };
+  app.get<LoginQuery>('/login', (request, reply) => {
+    reply.headers(loginHeaders);
+    const next = pagePath(request.query.next);
+    if (auth.verify(readSessionCookie(request.headers.cookie))) return reply.redirect(next, 303);
+    return reply.type('text/html; charset=utf-8').send(loginPage(next));
+  });
+  app.get('/login.css', (_request, reply) => reply.header('Cache-Control', 'no-store').type('text/css; charset=utf-8').send(loginStyles));
+  app.post('/login', async (request, reply) => {
+    reply.headers(loginHeaders).type('text/html; charset=utf-8');
+    const form = request.body instanceof URLSearchParams ? request.body : new URLSearchParams();
+    const next = pagePath(form.get('next'));
+    const locked = auth.lockedFor();
+    if (locked) {
+      const minutes = Math.ceil(locked / 60_000);
+      return reply.code(429).header('Retry-After', Math.ceil(locked / 1000))
+        .send(loginPage(next, 'Too many incorrect attempts. Try again in ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.')));
+    }
+    if (!await auth.checkPassword(form.get('password') ?? '')) {
+      auth.recordFailure();
+      return reply.code(401).send(loginPage(next, 'Incorrect password.'));
+    }
+    return reply.header('Set-Cookie', sessionCookie(auth.issue())).redirect(next, 303);
+  });
   await app.register(staticFiles, { root: webDirectory ?? dataDirectory, serve: Boolean(webDirectory), cacheControl: false });
   if (webDirectory) {
     for (const { path } of studioTools) {

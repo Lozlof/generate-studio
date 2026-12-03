@@ -8,10 +8,20 @@ Use Node.js 24 LTS (24.15 or newer in the 24.x line) or Node.js 26 LTS (26.14 or
 
 1. Run npm ci in the project directory.
 2. Create an API credential in the [Higgsfield console](https://open.higgsfield.ai/api-keys). Create a local .env file with HF_KEY set to the complete copied credential. Omit the Authorization header's Key prefix from the value. You can also set HF_KEY in the server process environment. The app starts with history available when a key is missing.
-3. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, or Video Edit. [Local studio](http://127.0.0.1:3000/)
+3. Set STUDIO_PASSWORD in .env. The studio refuses to start without it. Run npm run build followed by npm start. Open the local studio and choose Content, Images, Recast, or Video Edit. [Local studio](http://127.0.0.1:3000/)
 4. For development, run npm run dev and open [the Vite workspace](http://127.0.0.1:5173). The dev and production servers use the same API port and data directory.
 
 Enter credentials in the local environment. Keep .env, other secret files, and the data directory out of Git. The browser receives only a flag indicating whether a credential is configured.
+
+## Studio password
+
+Every page, file, and API route requires the studio password, including requests from this machine. Set `STUDIO_PASSWORD` in `.env` to at least 12 characters, preferably a passphrase of several random words. The value is used exactly as written. The server prints a setup message and exits if the password is missing or too short.
+
+- Sign in once per browser. The browser stores an HttpOnly session cookie and renews it each time you open a page. It stays signed in until you clear its browser data, or after about 400 days without a visit.
+- To sign out every browser, change `STUDIO_PASSWORD` and restart the server. Deleting the `data` directory also signs out every browser.
+- After 10 incorrect passwords within 15 minutes, sign-in is locked until the window clears. Restarting the server also clears the lock.
+- Sessions are signed with a key derived from the password and a random salt in `data/auth-salt`. Keep that file with the rest of `data` when backing up.
+- In development, Vite serves pages without a sign-in. The API still requires one. Use the Sign in page on the Vite URL to get a session.
 
 ## Recast a video
 

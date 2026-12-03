@@ -13,9 +13,10 @@ import { bflFixture, bflKey, bflSubmit } from './bfl-fixture.ts';
 import { histories, seedHistory } from './history-fixture.ts';
 import { fixture, providerFixture, simulatedClock, testCredential } from './provider-fixture.ts';
 import { runwayFixture, runwayTaskId, runwayKey } from './runway-fixture.ts';
+import { signIn, testPassword } from './auth-fixture.ts';
 
 const origin = 'http://127.0.0.1:3000';
-const headers = { host: new URL(origin).host, origin };
+const headers: Record<string, string> = { host: new URL(origin).host, origin };
 const catalogPath = '/api/content';
 type Studio = Awaited<ReturnType<typeof createApp>>;
 type Workspace = keyof typeof histories;
@@ -24,7 +25,8 @@ async function setup(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'generate-studio-content-'));
   let studio: Studio | undefined;
   const start = async (options: Partial<Parameters<typeof createApp>[0]> = {}) => {
-    studio = await createApp({ ...options, dataDirectory: root, origin, timing: simulatedClock() });
+    studio = await createApp({ ...options, dataDirectory: root, origin, password: testPassword, timing: simulatedClock() });
+    headers.cookie = await signIn(studio.app, headers);
     return studio;
   };
   const close = async () => {

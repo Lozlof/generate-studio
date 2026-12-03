@@ -1,11 +1,19 @@
 import { resolve } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { createApp } from './app.ts';
+import { passwordIssue } from './auth.ts';
 
 const dev = process.argv.includes('--dev');
 const webDirectory = dev ? undefined : resolve('dist');
 if (webDirectory && !await stat(resolve(webDirectory, 'index.html')).then(info => info.isFile(), () => false)) {
   console.error('Build the studio with npm run build before starting it.');
+  process.exit(1);
+}
+
+const password = process.env.STUDIO_PASSWORD;
+const issue = passwordIssue(password);
+if (issue) {
+  console.error(issue);
   process.exit(1);
 }
 
@@ -15,6 +23,7 @@ const studio = await createApp({
   dataDirectory: resolve('data'),
   webDirectory,
   origin,
+  password: password!,
   devOrigin: dev ? 'http://127.0.0.1:5173' : undefined,
   credential: process.env.HF_KEY,
   bflCredential: process.env.BFL_API_KEY,

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApp } from '../src/server/app.ts';
+import { signInPage, testPassword } from './auth-fixture.ts';
 import { bflFixture, bflKey, bflSubmit } from './bfl-fixture.ts';
 import { fixture } from './provider-fixture.ts';
 
@@ -12,11 +13,12 @@ test('generates one image per click and opens saved images after reload', async 
   const dataDirectory = await mkdtemp(join(tmpdir(), 'generate-studio-image-browser-'));
   const bfl = bflFixture();
   const studio = await createApp({
-    dataDirectory, origin, webDirectory: resolve('dist'), bflCredential: bflKey, bflTransport: bfl.transport,
+    password: testPassword, dataDirectory, origin, webDirectory: resolve('dist'), bflCredential: bflKey, bflTransport: bfl.transport,
   });
   try {
     await studio.app.listen({ host: '127.0.0.1', port });
     await studio.recover();
+    await signInPage(page, origin);
     await page.goto(origin);
     await page.getByRole('main').getByRole('link', { name: /^Images\b/ }).click();
     await expect(page).toHaveURL(origin + '/images');

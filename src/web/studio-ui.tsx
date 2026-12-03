@@ -19,6 +19,10 @@ class ApiError extends Error {
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api/' + path, init);
   if (!response.ok) {
+    if (response.status === 401) {
+      // The studio session ended, for example after a password change. Sign in and return here.
+      window.location.assign('/login?next=' + encodeURIComponent(window.location.pathname));
+    }
     const body = await response.json().catch(() => null) as { error?: string } | null;
     throw new ApiError(body?.error ?? 'Could not reach the local studio.', response.status);
   }

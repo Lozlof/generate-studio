@@ -9,18 +9,20 @@ import { createApp } from '../src/server/app.ts';
 import { inspectVideo } from '../src/server/media.ts';
 import { aspectLabel, estimateCost, limits } from '../src/shared/recast.ts';
 import { finished, fixture, modelPath, providerFixture, providerId, providerOrigin, simulatedClock, testCredential } from './provider-fixture.ts';
+import { signIn, testPassword } from './auth-fixture.ts';
 
 const origin = 'http://127.0.0.1:3000';
-const headers = { host: new URL(origin).host, origin };
+const headers: Record<string, string> = { host: new URL(origin).host, origin };
 
 async function setup(t: TestContext, transport?: typeof fetch) {
   const root = await mkdtemp(join(tmpdir(), 'generate-studio-test-'));
   let studio: Awaited<ReturnType<typeof createApp>> | undefined;
   const start = async (next: typeof fetch | null = transport ?? null) => {
     studio = await createApp({
-      dataDirectory: root, origin, transport: next ?? undefined,
+      password: testPassword, dataDirectory: root, origin, transport: next ?? undefined,
       credential: next ? testCredential : undefined, timing: simulatedClock(),
     });
+    headers.cookie = await signIn(studio.app, headers);
     return studio;
   };
   const close = async () => {

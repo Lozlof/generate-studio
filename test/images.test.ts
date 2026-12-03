@@ -11,9 +11,10 @@ import { imageDefaults, imageEstimate, imageSizeIssue, imageTiers } from '../src
 import type { ImageSettings } from '../src/shared/images.ts';
 import { bflFixture, bflId, bflKey, bflPoll, bflSample, bflState, bflSubmit } from './bfl-fixture.ts';
 import { fixture, simulatedClock } from './provider-fixture.ts';
+import { signIn, testPassword } from './auth-fixture.ts';
 
 const origin = 'http://127.0.0.1:3000';
-const headers = { host: new URL(origin).host, origin };
+const headers: Record<string, string> = { host: new URL(origin).host, origin };
 const base = '/api/images/jobs/';
 
 async function setup(t: TestContext, transport?: typeof fetch) {
@@ -21,8 +22,9 @@ async function setup(t: TestContext, transport?: typeof fetch) {
   let studio: Awaited<ReturnType<typeof createApp>> | undefined;
   const start = async (next = transport) => {
     studio = await createApp({
-      dataDirectory, origin, timing: simulatedClock(), bflCredential: next ? bflKey : undefined, bflTransport: next,
+      password: testPassword, dataDirectory, origin, timing: simulatedClock(), bflCredential: next ? bflKey : undefined, bflTransport: next,
     });
+    headers.cookie = await signIn(studio.app, headers);
     return studio;
   };
   const close = async () => {

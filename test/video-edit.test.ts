@@ -12,9 +12,10 @@ import { imageDefaults } from '../src/shared/images.ts';
 import { editDurationIssue, editLimits, estimateEdit } from '../src/shared/video-edit.ts';
 import { fixture, simulatedClock } from './provider-fixture.ts';
 import { runwayFixture, runwayKey, runwayOrigin, runwayResult, runwaySubmit, runwayTaskId, runwayTaskUrl } from './runway-fixture.ts';
+import { signIn, testPassword } from './auth-fixture.ts';
 
 const origin = 'http://127.0.0.1:3000';
-const headers = { host: new URL(origin).host, origin };
+const headers: Record<string, string> = { host: new URL(origin).host, origin };
 const base = '/api/video-edit/jobs';
 
 async function setup(t: TestContext, transport?: typeof fetch) {
@@ -22,9 +23,10 @@ async function setup(t: TestContext, transport?: typeof fetch) {
   let studio: Awaited<ReturnType<typeof createApp>> | undefined;
   const start = async (next: typeof fetch | null = transport ?? null) => {
     studio = await createApp({
-      dataDirectory: root, origin, runwayCredential: next ? runwayKey : undefined,
+      password: testPassword, dataDirectory: root, origin, runwayCredential: next ? runwayKey : undefined,
       runwayTransport: next ?? undefined, timing: simulatedClock(),
     });
+    headers.cookie = await signIn(studio.app, headers);
     return studio;
   };
   const close = async () => {

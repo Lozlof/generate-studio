@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApp } from '../src/server/app.ts';
+import { signInPage, testPassword } from './auth-fixture.ts';
 import { fixture, simulatedClock } from './provider-fixture.ts';
 import { runwayFixture, runwayKey, runwaySubmit } from './runway-fixture.ts';
 
@@ -13,7 +14,7 @@ test('runs a keyframe-guided video edit and opens its saved MP4 after restart', 
   const runway = runwayFixture();
   const start = async () => {
     const studio = await createApp({
-      dataDirectory, origin, webDirectory: resolve('dist'), runwayCredential: runwayKey,
+      password: testPassword, dataDirectory, origin, webDirectory: resolve('dist'), runwayCredential: runwayKey,
       runwayTransport: runway.transport, timing: simulatedClock(),
     });
     await studio.app.listen({ host: '127.0.0.1', port });
@@ -23,6 +24,7 @@ test('runs a keyframe-guided video edit and opens its saved MP4 after restart', 
   let studio: Awaited<ReturnType<typeof start>> | undefined;
   try {
     studio = await start();
+    await signInPage(page, origin);
     await page.goto(origin);
     await page.getByRole('main').getByRole('link', { name: /^Video Edit\b/ }).click();
     await expect(page).toHaveURL(origin + '/video-edit');
