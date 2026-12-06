@@ -20,6 +20,8 @@ const unconfirmed: Record<Provider, string> = {
 /** HotAPI asks for at least 5 seconds between status checks on video tasks. */
 const firstPoll: Record<Provider, number> = { higgsfield: 2000, hotapi: 5000 };
 const audioPart = 'result.audio.part';
+/** Waits between upload attempts: four tries in all, so a brief network drop doesn't fail the job. */
+const uploadRetries = [2000, 5000, 15_000];
 
 /** ffmpeg arguments that keep the result's video as is and replace its audio with the source's, if the source has any. */
 export function sourceAudioArguments(result: string, source: string, output: string) {
@@ -44,14 +46,15 @@ export function createWorker(
 
   const providerOf = (job: Job): Provider => modelSpec(job.model ?? defaultRecastModel).provider;
 
-  async function upload(provider: RecastProvider, path: string, type: string) {
+  async function upload(job: Job, provider: RecastProvider, path: string, type: string) {
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await provider.upload(path, type, signal);
       } catch (error) {
         signal.throwIfAborted();
-        if (!(error instanceof ProviderError) || !error.transient || attempt >= 2) throw error;
-        const wait = Math.max(1000 * 2 ** attempt, error.retryAfter ?? 0);
+        report(`Recast ${job.id}: ${providerNames[providerOf(job)]} upload attempt ${attempt + 1} failed: ${error instanceof Error ? error.message : String(error)}`);
+        if (!(error instanceof ProviderError) || !error.transient || attempt >= uploadRetries.length) throw error;
+        const wait = Math.max(uploadRetries[attempt], error.retryAfter ?? 0);
         if (wait > 60_000) throw error;
         await timing.wait(wait, signal);
       }
@@ -247,9 +250,9 @@ export function createWorker(
       let videoUrl: string;
       const imageUrls: string[] = [];
       try {
-        videoUrl = await upload(provider, join(directory, job.source.file), job.source.contentType);
+        videoUrl = await upload(job, provider, join(directory, job.source.file), job.source.contentType);
         for (const reference of job.references) {
-          imageUrls.push(await upload(provider, join(directory, reference.file), reference.contentType));
+          imageUrls.push(await upload(job, provider, join(directory, reference.file), reference.contentType));
         }
       } catch (error) {
         signal.throwIfAborted();

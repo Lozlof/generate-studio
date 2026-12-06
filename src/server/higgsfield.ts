@@ -1,5 +1,5 @@
 import { openAsBlob } from 'node:fs';
-import { mediaUrl as checkedUrl, ProviderError, providerStatuses as statuses, retryDelay } from './provider.ts';
+import { mediaUrl as checkedUrl, networkReason, ProviderError, providerStatuses as statuses, retryDelay } from './provider.ts';
 import type { ProviderStatus, RecastBody, RecastProvider } from './provider.ts';
 
 const origin = 'https://api.higgsfield.ai';
@@ -38,9 +38,9 @@ export function createHiggsfield(credential: string, transport: typeof fetch = f
     let response: Response;
     try {
       response = await transport(url, { ...init, signal: deadline, redirect: 'error' });
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
-      throw new ProviderError('Could not reach Higgsfield or its media storage.', { transient: true });
+      throw new ProviderError(`Could not reach Higgsfield or its media storage (${networkReason(error)}).`, { transient: true });
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});

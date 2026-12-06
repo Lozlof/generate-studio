@@ -72,6 +72,21 @@ export function retryDelay(value: string | null) {
   return Number.isFinite(delay) ? Math.max(0, delay) : undefined;
 }
 
+/**
+ * Why a request got no HTTP reply, such as "timed out" or "ECONNRESET: other side closed", for issues and the log.
+ * fetch reports these as a TypeError whose cause holds the socket error.
+ */
+export function networkReason(error: unknown): string {
+  if (error instanceof Error && error.name === 'TimeoutError') return 'timed out';
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (cause instanceof Error) {
+    const code = 'code' in cause && typeof cause.code === 'string' ? cause.code : '';
+    const message = oneLine(cause.message, 120) ?? '';
+    return [code, message].filter(Boolean).join(': ') || 'no reply';
+  }
+  return (error instanceof Error ? oneLine(error.message, 120) : undefined) ?? 'no reply';
+}
+
 /** A provider's message reduced to one short line, for showing in job details. */
 export function oneLine(value: unknown, limit = 300): string | undefined {
   if (typeof value !== 'string') return undefined;

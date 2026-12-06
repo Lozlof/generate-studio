@@ -593,3 +593,26 @@ test('asks for HOTAPI_API_KEY and replays an interrupted MiniMax submission afte
   assert.equal(keyless.store.get(pending)?.status, 'failed');
   assert.match(keyless.store.get(pending)?.issue ?? '', /Set HOTAPI_API_KEY .* Nothing was sent\./);
 });
+
+test('retries a dropped HotAPI upload four times and names the network error', async t => {
+  const upstream = hotapiFixture();
+  let dropped = 0;
+  const transport: typeof fetch = async (input, init) => {
+    if (String(input) === hotapiOrigin + '/v1/uploads') {
+      dropped += 1;
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+    }
+    return upstream.transport(input, init);
+  };
+  const { studio: { app, worker } } = await setup(t, undefined, { hotapiCredential: hotapiKey, hotapiTransport: transport });
+  const form = await payload();
+  const id = randomUUID();
+  const created = await app.inject({ method: 'PUT', url: '/api/jobs/' + id, ...form, payload: { ...form.payload, resolution: undefined, model: 'minimax' } });
+  assert.equal(created.statusCode, 202, created.body);
+  await worker?.kick();
+  const job = (await app.inject({ url: '/api/jobs/' + id, headers })).json();
+  assert.equal(job.status, 'failed');
+  assert.equal(job.issue, 'Could not reach HotAPI or its media storage (UND_ERR_SOCKET: other side closed).');
+  assert.equal(dropped, 4);
+  assert.equal(upstream.calls.length, 0);
+});

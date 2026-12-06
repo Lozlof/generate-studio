@@ -1,6 +1,6 @@
 import { openAsBlob } from 'node:fs';
 import { basename } from 'node:path';
-import { mediaUrl as checkedUrl, oneLine, ProviderError, retryDelay } from './provider.ts';
+import { mediaUrl as checkedUrl, networkReason, oneLine, ProviderError, retryDelay } from './provider.ts';
 import type { ProviderStatus, RecastBody, RecastProvider } from './provider.ts';
 
 /**
@@ -59,9 +59,9 @@ export function createHotApi(key: string, transport: typeof fetch = fetch): Reca
     let response: Response;
     try {
       response = await transport(url, { ...init, signal: deadline, redirect: 'error' });
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
-      throw new ProviderError('Could not reach HotAPI or its media storage.', { transient: true });
+      throw new ProviderError(`Could not reach HotAPI or its media storage (${networkReason(error)}).`, { transient: true });
     }
     if (!response.ok) throw await httpError(response);
     return response;
