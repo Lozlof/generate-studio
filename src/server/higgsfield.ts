@@ -1,67 +1,15 @@
 import { openAsBlob } from 'node:fs';
-import { isIP } from 'node:net';
-import type { Resolution } from '../shared/recast.ts';
+import { mediaUrl as checkedUrl, ProviderError, providerStatuses as statuses, retryDelay } from './provider.ts';
+import type { ProviderStatus, RecastBody, RecastProvider } from './provider.ts';
 
 const origin = 'https://api.higgsfield.ai';
-const statuses = ['queued', 'in_progress', 'completed', 'failed', 'nsfw', 'canceled'] as const;
-
-/** The body Recast sends: a Genjutsu object swap, a Seedance 2.5 video edit, or a Seedance draft finalization. */
-export type GenerationInput = {
-  video_url: string;
-  image_urls: string[];
-  prompt: string;
-  resolution: Resolution;
-  generate_audio?: boolean;
-  draft?: true;
-} | { draft_id: string; resolution: '1080p' };
-
-type ProviderStatus = {
-  status: typeof statuses[number];
-  outputUrl?: string;
-  expiresAt?: string;
-};
-
-export class ProviderError extends Error {
-  status?: number;
-  retryAfter?: number;
-  transient: boolean;
-  correlationId?: string;
-
-  constructor(message: string, options: {
-    status?: number; retryAfter?: number; transient?: boolean; correlationId?: string;
-  } = {}) {
-    super(message);
-    this.status = options.status;
-    this.retryAfter = options.retryAfter;
-    this.transient = options.transient ?? false;
-    this.correlationId = options.correlationId;
-  }
-}
+const mediaUrl = (value: unknown) => checkedUrl(value, 'Higgsfield');
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new ProviderError('Higgsfield returned an unreadable response.', { transient: true });
   }
   return value as Record<string, unknown>;
-}
-
-function mediaUrl(value: unknown): string {
-  if (typeof value === 'string') {
-    try {
-      const { protocol, username, password, hostname, port } = new URL(value);
-      if (protocol === 'https:' && !username && !password && !port && hostname.includes('.')
-        && !hostname.endsWith('.localhost') && !hostname.endsWith('.local') && !isIP(hostname)) return value;
-    } catch {
-      // Report the invalid URL without including the upstream value.
-    }
-  }
-  throw new ProviderError('Higgsfield returned an invalid media URL.');
-}
-
-function retryDelay(value: string | null) {
-  if (!value) return undefined;
-  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
-  return Number.isFinite(delay) ? Math.max(0, delay) : undefined;
 }
 
 function httpError(response: Response) {
@@ -84,7 +32,7 @@ function httpError(response: Response) {
   });
 }
 
-export function createHiggsfield(credential: string, transport: typeof fetch = fetch) {
+export function createHiggsfield(credential: string, transport: typeof fetch = fetch): RecastProvider {
   async function send(url: string, init: RequestInit, signal: AbortSignal, timeout: number) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
     let response: Response;
@@ -137,13 +85,13 @@ export function createHiggsfield(credential: string, transport: typeof fetch = f
       return publicUrl;
     },
     /** Submits to a model endpoint from `recastModels`, such as /higgsfield/genjutsu/object-swap/v1.0. */
-    async submit(modelPath: string, body: GenerationInput, key: string, signal: AbortSignal) {
+    async submit(modelPath: string, body: RecastBody, key: string, signal: AbortSignal) {
       const response = await api(modelPath, signal, body, key);
       const id = response.request_id;
       if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
         throw new ProviderError('Higgsfield did not return a usable request ID.', { transient: true });
       }
-      return id;
+      return { requestId: id };
     },
     async status(id: string, signal: AbortSignal): Promise<ProviderStatus> {
       const response = await api('/requests/' + encodeURIComponent(id) + '/status', signal);
@@ -165,4 +113,3 @@ export function createHiggsfield(credential: string, transport: typeof fetch = f
   };
 }
 
-export type Higgsfield = ReturnType<typeof createHiggsfield>;

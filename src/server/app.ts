@@ -5,13 +5,15 @@ import staticFiles from '@fastify/static';
 import Fastify, { LogController } from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import {
-  defaultRecastModel, draftExpired, estimateCost, isRecastAudio, isRecastModel, isResolution, limits, recastModels,
-  recastSourceIssue, resolutions, seedancePromptExample,
+  characterTagIssue, defaultRecastMode, defaultRecastModel, draftExpired, estimateFor, isRecastAudio, isRecastMode, isRecastModel,
+  isResolution, limits, modelSpec, providerKeys, recastModes, recastModels, recastSizeIssue, recastSourceIssue, resolutions,
+  seedancePromptExample,
 } from '../shared/recast.ts';
-import type { AppConfig } from '../shared/recast.ts';
+import type { AppConfig, Provider } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
 import { openAuth, readSessionCookie, sessionCookie } from './auth.ts';
 import { createHiggsfield } from './higgsfield.ts';
+import { createHotApi } from './hotapi.ts';
 import { createBfl } from './bfl.ts';
 import { editUploads, openContentLibrary, recastUploads } from './content-library.ts';
 import { registerImageRoutes } from './image-routes.ts';
@@ -44,8 +46,12 @@ type Options = {
   /** The HTTPS address that a tunnel forwards to this server, such as https://studio.example.com. */
   publicOrigin?: string;
   webDirectory?: string;
+  /** The Higgsfield key, HF_KEY. */
   credential?: string;
   transport?: typeof fetch;
+  /** The HotAPI key, HOTAPI_API_KEY. */
+  hotapiCredential?: string;
+  hotapiTransport?: typeof fetch;
   bflCredential?: string;
   bflTransport?: typeof fetch;
   runwayCredential?: string;
@@ -63,22 +69,33 @@ function serverCredential(value: string | undefined) {
   return trimmed && /^[\x21-\x7e]+$/.test(trimmed) ? trimmed : undefined;
 }
 
-async function ingest(body: unknown, directory: string, uploads: Uploads, hasFfmpeg: boolean) {
+/** The server message for a provider without a key. */
+const missingKey = (provider: Provider) => `Set ${providerKeys[provider]} on the server and restart the studio.`;
+
+async function ingest(body: unknown, directory: string, uploads: Uploads, hasFfmpeg: boolean, configured: Record<Provider, boolean>) {
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
-  if (Object.keys(input).some(key => !['prompt', 'resolution', 'source', 'references', 'model', 'audio', 'draft'].includes(key))) {
+  if (Object.keys(input).some(key => !['prompt', 'resolution', 'source', 'references', 'model', 'audio', 'draft', 'mode'].includes(key))) {
     throw new InputError('The Recast request contains an unexpected field.');
   }
   const { prompt, source, references } = input;
   // A tab opened before models could be chosen sends no model; it used Genjutsu Light.
   const model = input.model ?? defaultRecastModel;
   if (!isRecastModel(model)) throw new InputError('Select a supported model.');
-  if (source === undefined || !Array.isArray(references) || !references.length || input.resolution === undefined) {
+  const spec = modelSpec(model);
+  if (!configured[spec.provider]) throw new InputError(missingKey(spec.provider), 503);
+  // MiniMax sets its output size by mode, so it takes no resolution; the other models need one.
+  if (spec.modes && input.resolution !== undefined) throw new InputError(spec.name + ' sets its output size by mode and has no resolution setting.');
+  if (!spec.modes && input.mode !== undefined) throw new InputError(spec.name + ' has no mode setting.');
+  if (source === undefined || !Array.isArray(references) || !references.length || (!spec.modes && input.resolution === undefined)) {
     throw new InputError('Choose a source video, references, and an output resolution.');
   }
-  if ((prompt !== undefined && (typeof prompt !== 'string' || prompt.length > limits.promptCharacters)) || !isResolution(input.resolution)) {
+  if ((prompt !== undefined && (typeof prompt !== 'string' || prompt.length > limits.promptCharacters))
+    || (!spec.modes && !isResolution(input.resolution))) {
     throw new InputError('Enter a prompt of at most 10,000 characters and select a supported resolution.');
   }
-  const options = recastModels[model].options;
+  const mode = spec.modes ? input.mode ?? defaultRecastMode : undefined;
+  if (mode !== undefined && !isRecastMode(mode)) throw new InputError('Select Normal or Planner.');
+  const options = spec.options;
   if (!options && (input.audio !== undefined || input.draft !== undefined)) {
     throw new InputError(recastModels[model].name + ' has no audio or draft settings.');
   }
@@ -90,15 +107,22 @@ async function ingest(body: unknown, directory: string, uploads: Uploads, hasFfm
   if (audio === 'source' && !hasFfmpeg) throw new InputError('Install ffmpeg and restart the studio, or choose another audio option.');
   if (input.draft !== undefined && typeof input.draft !== 'boolean') throw new InputError('Draft must be on or off.');
   const draft = options && input.draft === true ? true : undefined;
-  // Higgsfield makes every Seedance draft at 480p.
-  const resolution = draft ? '480p' : input.resolution;
-  const choice = 'Choose one source video and at most eight reference images.';
-  if (references.length > limits.maxReferences) throw new InputError(choice);
+  // Higgsfield makes every Seedance draft at 480p, and each MiniMax mode has one output size.
+  const resolution = mode ? recastModes[mode].resolution : draft ? '480p' : input.resolution as typeof resolutions[number];
+  const choice = spec.maxReferences < limits.maxReferences
+    ? `${spec.name} takes 1–${spec.maxReferences} character images.`
+    : 'Choose one source video and at most eight reference images.';
+  if (references.length > spec.maxReferences) throw new InputError(choice);
+  const tagIssue = characterTagIssue(model, typeof prompt === 'string' ? prompt : '', references.length);
+  if (tagIssue) throw new InputError(tagIssue);
   const sourceRef = uploadRef(source, choice);
   const referenceRefs = references.map(reference => uploadRef(reference, choice));
 
   const file = 'source.mp4';
-  await uploads.claim(sourceRef, join(directory, file), { maxBytes: limits.sourceBytes, tooLarge: 'Source video exceeds the file size limit.' });
+  await uploads.claim(sourceRef, join(directory, file), {
+    maxBytes: spec.maxBytes,
+    tooLarge: spec.maxBytes < limits.sourceBytes ? recastSizeIssue(model, spec.maxBytes + 1)! : 'Source video exceeds the file size limit.',
+  });
   const stored: StoredAsset = { name: fileName(sourceRef.name, file), file, contentType: 'video/mp4' };
   const { info: sourceInfo, fps } = await inspectRecastSource(join(directory, file));
   const sourceIssue = recastSourceIssue(model, sourceInfo, fps);
@@ -114,7 +138,7 @@ async function ingest(body: unknown, directory: string, uploads: Uploads, hasFfm
     storedReferences.push({ name: fileName(ref.name, name), file: name, contentType });
   }
   return {
-    source: stored, sourceInfo, references: storedReferences, model, resolution, audio, draft,
+    source: stored, sourceInfo, references: storedReferences, model, resolution, audio, draft, mode,
     prompt: typeof prompt === 'string' ? prompt.trim() : '',
   };
 }
@@ -122,6 +146,8 @@ async function ingest(body: unknown, directory: string, uploads: Uploads, hasFfm
 export async function createApp(options: Options) {
   const { dataDirectory, webDirectory } = options;
   const credential = serverCredential(options.credential);
+  const hotapiCredential = serverCredential(options.hotapiCredential);
+  const configured: Record<Provider, boolean> = { higgsfield: Boolean(credential), hotapi: Boolean(hotapiCredential) };
   const bflCredential = serverCredential(options.bflCredential);
   const runwayCredential = serverCredential(options.runwayCredential);
   const publicOrigin = parsePublicOrigin(options.publicOrigin);
@@ -149,8 +175,12 @@ export async function createApp(options: Options) {
   const editFiles = await openJobFiles<EditJob>(dataDirectory, 'video-edit-jobs', 'video-edit-staging', store.edits,
     (job, directory) => content.saveUploads(directory, editUploads(job), () => store.edits.insert(job)));
   const report = (message: string) => app.log.error(message);
-  const worker = credential
-    ? createWorker(store, dataDirectory, createHiggsfield(credential, options.transport), report, options.timing, content.saveArtifact, options.ffmpeg)
+  const providers = {
+    higgsfield: credential ? createHiggsfield(credential, options.transport) : undefined,
+    hotapi: hotapiCredential ? createHotApi(hotapiCredential, options.hotapiTransport) : undefined,
+  };
+  const worker = credential || hotapiCredential
+    ? createWorker(store, dataDirectory, providers, report, options.timing, content.saveArtifact, options.ffmpeg)
     : undefined;
   const imageWorker = bflCredential
     ? createImageWorker(store.images, imageFiles.directory, createBfl(bflCredential, options.bflTransport), report, options.timing, content.saveArtifact)
@@ -266,7 +296,7 @@ export async function createApp(options: Options) {
   content.registerRoutes(app);
 
   app.get('/api/config', (): AppConfig => ({
-    configured: Boolean(credential), limits, models: recastModels, resolutions, ffmpeg: Boolean(options.ffmpeg),
+    configured: Boolean(worker), providers: configured, limits, models: recastModels, resolutions, ffmpeg: Boolean(options.ffmpeg),
   }));
   app.get('/api/jobs', () => store.list().map(summarize));
 
@@ -286,15 +316,15 @@ export async function createApp(options: Options) {
     if (!jobIdPattern.test(id)) throw new InputError('Invalid job ID.');
     const existing = store.get(id);
     if (existing) return reply.code(202).send(describe(availableJob(existing)));
-    if (!worker) throw new InputError('Set HF_KEY on the server and restart the studio.', 503);
+    if (!worker) throw new InputError('Set HF_KEY or HOTAPI_API_KEY on the server and restart the studio.', 503);
     if (request.isMultipart() || !request.body || typeof request.body !== 'object') {
       throw new InputError('Reload the studio and try again.', 415);
     }
     const job = await files.create(id, async directory => {
-      const input = await ingest(request.body, directory, uploads, Boolean(options.ffmpeg));
+      const input = await ingest(request.body, directory, uploads, Boolean(options.ffmpeg), configured);
       return {
         ...input, id, createdAt: new Date().toISOString(), status: 'pending',
-        estimate: estimateCost(input.sourceInfo.seconds, recastModels[input.model].rates[input.resolution]),
+        estimate: estimateFor(input.model, input.sourceInfo.seconds, input),
       };
     });
     void worker.kick();
@@ -304,7 +334,7 @@ export async function createApp(options: Options) {
   // Turns a ready Seedance draft into a new 1080p job. The browser chooses the new job's ID, so a retry returns the same job.
   app.post<JobParams>('/api/jobs/:id/finalize', async (request, reply) => {
     const draft = getJob(request.params.id);
-    if (!worker) throw new InputError('Set HF_KEY on the server and restart the studio.', 503);
+    if (!worker || !configured.higgsfield) throw new InputError(missingKey('higgsfield'), 503);
     const next = (request.body as { id?: unknown } | undefined)?.id;
     if (typeof next !== 'string' || !jobIdPattern.test(next)) throw new InputError('Reload the studio and try again.');
     const id = next.toLowerCase();
@@ -326,7 +356,7 @@ export async function createApp(options: Options) {
       return {
         id, createdAt: new Date().toISOString(), status: 'pending', model: 'seedance', resolution: '1080p', audio: draft.audio,
         draftOf: draft.id, prompt: draft.prompt, source: draft.source, references: draft.references, sourceInfo: draft.sourceInfo,
-        estimate: estimateCost(draft.sourceInfo.seconds, recastModels.seedance.rates['1080p']),
+        estimate: estimateFor('seedance', draft.sourceInfo.seconds, { resolution: '1080p' }),
         submitBody: { draft_id: draft.requestId!, resolution: '1080p' },
       } satisfies Job;
     });
@@ -336,7 +366,8 @@ export async function createApp(options: Options) {
 
   app.post<JobParams>('/api/jobs/:id/resume', async (request, reply) => {
     const job = getJob(request.params.id);
-    if (!worker) throw new InputError('Set HF_KEY on the server and restart the studio.', 503);
+    const provider = modelSpec(job.model ?? defaultRecastModel).provider;
+    if (!worker || !configured[provider]) throw new InputError(missingKey(provider), 503);
     if (job.status !== 'paused' || !job.requestId) throw new InputError('This job cannot be resumed.', 409);
     const resumed = store.update(job, job.providerComplete ? 'saving' : 'queued', { issue: undefined });
     void worker.kick();

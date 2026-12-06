@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, RefObject } from 'react';
 import { contentKinds } from '../shared/content.ts';
 import type { ContentItem } from '../shared/content.ts';
-import { limits, recastModels } from '../shared/recast.ts';
+import { recastModels } from '../shared/recast.ts';
 import type { VideoInfo } from '../shared/recast.ts';
 import {
   activeTrimStatuses, clockTime, roundTime, trimAccept, trimFits, trimLimits, trimRangeIssue, trimStatusLabels,
@@ -44,8 +44,11 @@ function FitBadges({ length }: { length: number }) {
   );
   return (
     <div className="fit-badges" role="group" aria-label="Fits">
-      {badge(recastModels['genjutsu-light'].name, fits.light, `${limits.minSeconds}–${recastModels['genjutsu-light'].maxSeconds} s`)}
-      {badge(recastModels.genjutsu.name, fits.genjutsu, `${limits.minSeconds}–${recastModels.genjutsu.maxSeconds} s`)}
+      {(['genjutsu-light', 'genjutsu', 'minimax'] as const).map(model => {
+        const { name, minSeconds, maxSeconds } = recastModels[model];
+        const ok = { 'genjutsu-light': fits.light, genjutsu: fits.genjutsu, minimax: fits.minimax }[model];
+        return <Fragment key={model}>{badge(name, ok, `${minSeconds}–${maxSeconds} s`)}</Fragment>;
+      })}
       {badge('Video Edit', fits.edit, `${editLimits.minSeconds}–${editLimits.maxSeconds} s`)}
     </div>
   );

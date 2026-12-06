@@ -11,7 +11,8 @@ import { promisify } from 'node:util';
 import { findOnPath } from '../src/server/executables.ts';
 import { summarize } from '../src/server/jobs.ts';
 import { inspectVideo } from '../src/server/media.ts';
-import { aspectLabel, estimateCost, limits, recastSourceIssue } from '../src/shared/recast.ts';
+import { aspectLabel, estimateCost, estimateFor, limits, recastSourceIssue } from '../src/shared/recast.ts';
+import { hotapiCredits, hotapiFixture, hotapiKey, hotapiOrigin, hotapiSucceeded, hotapiTask, hotapiTaskId, minimaxPath } from './hotapi-fixture.ts';
 import { finalizePath, finished, fixture, genjutsuPath, modelPath, providerFixture, seedancePath, providerId, providerOrigin, simulatedClock, testCredential } from './provider-fixture.ts';
 import { signIn, testPassword } from './auth-fixture.ts';
 import { uploadRef } from './upload-fixture.ts';
@@ -19,13 +20,15 @@ import { uploadRef } from './upload-fixture.ts';
 const origin = 'http://127.0.0.1:3000';
 const headers: Record<string, string> = { host: new URL(origin).host, origin };
 
-async function setup(t: TestContext, transport?: typeof fetch, extra: { ffmpeg?: string } = {}) {
+type Extra = Partial<Pick<Parameters<typeof createApp>[0], 'ffmpeg' | 'hotapiCredential' | 'hotapiTransport'>>;
+
+async function setup(t: TestContext, transport?: typeof fetch, extra: Extra = {}) {
   const root = await mkdtemp(join(tmpdir(), 'generate-studio-test-'));
   let studio: Awaited<ReturnType<typeof createApp>> | undefined;
-  const start = async (next: typeof fetch | null = transport ?? null) => {
+  const start = async (next: typeof fetch | null = transport ?? null, more: Extra = {}) => {
     studio = await createApp({
       password: testPassword, dataDirectory: root, origin, transport: next ?? undefined,
-      credential: next ? testCredential : undefined, timing: simulatedClock(), ...extra,
+      credential: next ? testCredential : undefined, timing: simulatedClock(), ...extra, ...more,
     });
     headers.cookie = await signIn(studio.app, headers);
     current = studio.app;
@@ -428,4 +431,165 @@ test('resumes a paused request and reports an expired output without resubmittin
   assert.match(store.get(id)?.issue ?? '', /expired/);
   assert.equal(upstream.intents.size, 1);
   assert.equal(upstream.calls.some(call => call.url.endsWith('result.mp4')), false);
+});
+
+test('runs MiniMax H3 Recast through HotAPI and refuses what it cannot take', async t => {
+  // Each reply can be swapped mid-test; the default is a queued task that succeeds on the first check.
+  let submitReply: ((attempt: number) => Response) | undefined;
+  let statusReply: (() => Response) | undefined;
+  const upstream = hotapiFixture({ submit: attempt => submitReply?.(attempt) ?? hotapiTask('queued', { estimated_credits_cost: hotapiCredits }), status: () => statusReply?.() ?? hotapiSucceeded() });
+  const { studio: { app, worker, store }, root } = await setup(t, undefined, { hotapiCredential: hotapiKey, hotapiTransport: upstream.transport });
+  const send = async (fields: Record<string, unknown>, options: { source?: string | Uint8Array; references?: number; id?: string } = {}) => {
+    const references = [];
+    for (let index = 0; index < (options.references ?? 1); index += 1) references.push(await uploadRef(app, headers, 'reference.png', 'person-' + (index + 1) + '.png'));
+    const source = await uploadRef(app, headers, options.source ?? 'vertical.mp4', 'clip.mp4');
+    const id = options.id ?? randomUUID();
+    const response = await app.inject({
+      method: 'PUT', url: '/api/jobs/' + id, headers, payload: { model: 'minimax', source, references, ...fields },
+    });
+    return { id, response };
+  };
+  const refused = async (fields: Record<string, unknown>, issue: RegExp, options: Parameters<typeof send>[1] = {}, status = 400) => {
+    const { response } = await send(fields, options);
+    assert.equal(response.statusCode, status, response.body);
+    assert.match(response.json().error, issue);
+  };
+  const run = async (fields: Record<string, unknown>, options: Parameters<typeof send>[1] = {}) => {
+    const { id, response } = await send(fields, options);
+    assert.equal(response.statusCode, 202, response.body);
+    await worker?.kick();
+    return (await app.inject({ url: '/api/jobs/' + id, headers })).json();
+  };
+  const submissions = () => upstream.calls.filter(call => call.url === hotapiOrigin + minimaxPath);
+
+  const config = (await app.inject({ url: '/api/config', headers })).json();
+  assert.deepEqual([config.configured, config.providers], [true, { higgsfield: false, hotapi: true }]);
+  await refused({ model: 'genjutsu', resolution: '480p' }, /Set HF_KEY on the server/, {}, 503);
+  await refused({ resolution: '480p' }, /sets its output size by mode/);
+  await refused({ mode: 'turbo' }, /Select Normal or Planner/);
+  await refused({}, /takes 1–3 character images/, { references: 4 });
+  await refused({ prompt: 'Replace <Character1> with image 1.' }, /name each one in the prompt, in order: <Character1>, <Character2>/, { references: 2 });
+  await refused({}, /MiniMax H3 Recast accepts 5–16 second clips/, { source: 'rotated.mp4' });
+  const ffmpeg = await findOnPath('ffmpeg');
+  if (ffmpeg) {
+    // A 6 s clip of noise at a high bitrate is over HotAPI's 25 MB limit.
+    const large = join(root, 'large.mp4');
+    await promisify(execFile)(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24,noise=alls=100:allf=t', '-t', '6',
+      '-c:v', 'libx264', '-b:v', '45M', '-maxrate', '45M', '-bufsize', '90M', '-pix_fmt', 'yuv420p', large]);
+    await refused({}, /accepts videos up to 25 MB/, { source: await readFile(large) }, 413);
+  }
+  assert.deepEqual(store.list(), []);
+  assert.equal(upstream.calls.length, 0);
+
+  // Planner with two people: the body carries the tagged prompt and no resolution, and HotAPI's charge is kept.
+  const prompt = 'Replace <Character1> with image 1 and <Character2> with image 2.';
+  const planner = await run({ mode: 'planner', prompt }, { references: 2 });
+  assert.equal(planner.status, 'ready', planner.issue);
+  assert.deepEqual([planner.model, planner.mode, planner.resolution], ['minimax', 'planner', '720p']);
+  assert.equal(planner.estimate, estimateFor('minimax', 5, { resolution: '720p', mode: 'planner' }));
+  assert.equal(planner.estimate, 5000);
+  assert.equal(planner.charged, hotapiCredits * 10);
+  assert.equal(planner.requestId, hotapiTaskId);
+  const uploads = upstream.calls.filter(call => call.url === hotapiOrigin + '/v1/uploads');
+  assert.equal(uploads.length, 3);
+  assert.equal(((uploads[0].body as FormData).get('file') as Blob).type, 'video/mp4');
+  assert.equal(submissions()[0].headers.get('authorization'), 'Bearer ' + hotapiKey);
+  assert.equal(submissions()[0].headers.get('idempotency-key'), planner.id);
+  assert.deepEqual(submissions()[0].body, {
+    video_url: 'https://cdn.hotapi.test/uploads/org_test/1',
+    reference_image_urls: ['https://cdn.hotapi.test/uploads/org_test/2', 'https://cdn.hotapi.test/uploads/org_test/3'],
+    mode: 'planner', prompt,
+  });
+  assert.ok((await stat(join(root, 'jobs', planner.id, 'result.mp4'))).size > 0);
+  assert.equal(store.content.list().filter(item => item.kind === 'artifacts').length, 1);
+
+  // Normal with one person and no prompt: the prompt is left out, and a short clip bills HotAPI's five-second minimum.
+  const normal = await run({ prompt: '  ' });
+  assert.deepEqual([normal.status, normal.mode, normal.resolution], ['ready', 'normal', '480p']);
+  assert.deepEqual(submissions().at(-1)!.body, {
+    video_url: 'https://cdn.hotapi.test/uploads/org_test/4', reference_image_urls: ['https://cdn.hotapi.test/uploads/org_test/5'], mode: 'normal',
+  });
+  assert.equal(estimateFor('minimax', 4.2, { resolution: '480p', mode: 'normal' }), 1000);
+  assert.equal((await app.inject({ url: '/api/jobs', headers })).json().find((job: { id: string }) => job.id === normal.id).mode, 'normal');
+
+  // HotAPI's own failures: refused content, a failed run with its reason, and an empty balance.
+  statusReply = () => hotapiTask('failed', { error: { type: 'provider_error', code: 'content_policy_violation', message: 'The output was flagged.' } });
+  const flagged = await run({});
+  assert.equal(flagged.status, 'moderated');
+  assert.match(flagged.issue, /HotAPI rejected the input or result during content moderation\. HotAPI said: The output was flagged\./);
+  statusReply = () => hotapiTask('failed', { error: { type: 'provider_error', code: 'generation_failed', message: 'No person found\nin the clip.' } });
+  const failed = await run({});
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.issue, /HotAPI could not finish this generation\. HotAPI said: No person found in the clip\./);
+  statusReply = undefined;
+  submitReply = () => Response.json({ error: { type: 'insufficient_credits', code: 'insufficient_credits', message: 'Insufficient credits.', request_id: 'req_low' } }, { status: 402 });
+  const broke = await run({});
+  assert.equal(broke.status, 'failed');
+  assert.match(broke.issue, /HotAPI balance is too low.*Support ID req_low\./);
+
+  // A rate limit is retried with the same key and body.
+  submitReply = attempt => attempt === submissions().length && !retried
+    ? (retried = true, Response.json({ error: { type: 'rate_limit_error', code: 'rpm_exceeded', message: 'Slow down.', request_id: 'req_rl' } }, { status: 429, headers: { 'Retry-After': '1' } }))
+    : hotapiTask('queued', { estimated_credits_cost: hotapiCredits });
+  let retried = false;
+  const limited = await run({ mode: 'planner' });
+  assert.equal(limited.status, 'ready', limited.issue);
+  const [first, second] = submissions().slice(-2);
+  assert.equal(first.headers.get('idempotency-key'), limited.id);
+  assert.equal(second.headers.get('idempotency-key'), limited.id);
+  assert.deepEqual(second.body, first.body);
+});
+
+test('asks for HOTAPI_API_KEY and replays an interrupted MiniMax submission after a restart', async t => {
+  let submitting!: () => void;
+  const waiting = new Promise<void>(resolve => { submitting = resolve; });
+  const first = hotapiFixture({
+    submit(_attempt, signal) {
+      submitting();
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+  });
+  // Higgsfield only: MiniMax and its settings are refused.
+  const { studio, close, start } = await setup(t, providerFixture().transport);
+  const form = await payload();
+  const blocked = await studio.app.inject({ method: 'PUT', url: '/api/jobs/' + randomUUID(), ...form, payload: { ...form.payload, resolution: undefined, model: 'minimax' } });
+  assert.equal(blocked.statusCode, 503);
+  assert.match(blocked.json().error, /Set HOTAPI_API_KEY on the server/);
+  const moded = await studio.app.inject({ method: 'PUT', url: '/api/jobs/' + randomUUID(), ...form, payload: { ...form.payload, model: 'genjutsu', mode: 'planner' } });
+  assert.equal(moded.statusCode, 400);
+  assert.match(moded.json().error, /Genjutsu has no mode setting/);
+  await close();
+
+  const withHotApi = await start(null, { hotapiCredential: hotapiKey, hotapiTransport: first.transport });
+  const id = randomUUID();
+  const again = await payload();
+  const created = await withHotApi.app.inject({
+    method: 'PUT', url: '/api/jobs/' + id, ...again, payload: { ...again.payload, resolution: undefined, model: 'minimax', mode: 'planner' },
+  });
+  assert.equal(created.statusCode, 202, created.body);
+  await waiting;
+  assert.equal(withHotApi.store.get(id)?.status, 'submitting');
+  await close();
+
+  const second = hotapiFixture();
+  const reopened = await start(null, { hotapiCredential: hotapiKey, hotapiTransport: second.transport });
+  await reopened.recover();
+  await reopened.worker?.kick();
+  assert.equal(reopened.store.get(id)?.status, 'ready');
+  const original = first.calls.find(call => call.url === hotapiOrigin + minimaxPath)!;
+  assert.equal(second.calls[0].url, hotapiOrigin + minimaxPath);
+  assert.equal(second.calls[0].headers.get('idempotency-key'), id);
+  assert.deepEqual(second.calls[0].body, original.body);
+  assert.equal(second.calls.some(call => call.url.endsWith('/v1/uploads')), false);
+
+  // Without the key, a queued job that HotAPI has not received fails without sending anything.
+  const third = await start(null);
+  const pending = randomUUID();
+  third.store.insert({ ...third.store.get(id)!, id: pending, status: 'pending', requestId: undefined, submitAttempts: undefined, charged: undefined });
+  await close();
+  const keyless = await start(providerFixture().transport);
+  await keyless.recover();
+  await keyless.worker?.kick();
+  assert.equal(keyless.store.get(pending)?.status, 'failed');
+  assert.match(keyless.store.get(pending)?.issue ?? '', /Set HOTAPI_API_KEY .* Nothing was sent\./);
 });

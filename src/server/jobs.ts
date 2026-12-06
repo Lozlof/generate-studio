@@ -2,7 +2,7 @@ import * as sqlite from 'node:sqlite';
 import { join } from 'node:path';
 import { activeStatuses, defaultRecastModel } from '../shared/recast.ts';
 import type { JobDetail, JobStatus, JobSummary, RecastModel, VideoInfo } from '../shared/recast.ts';
-import type { GenerationInput } from './higgsfield.ts';
+import type { RecastBody } from './provider.ts';
 import { activeImageStatuses } from '../shared/images.ts';
 import type { ImageDimensions, ImageJobStatus, ImageJobSummary } from '../shared/images.ts';
 import { activeEditStatuses } from '../shared/video-edit.ts';
@@ -26,7 +26,9 @@ export type Job = Omit<JobSummary, 'sourceName' | 'model'> & {
   outputCodec?: string;
   issue?: string;
   requestId?: string;
-  submitBody?: GenerationInput;
+  submitBody?: RecastBody;
+  /** The provider's exact charge in 1/10,000 USD, when its submit response reports one. */
+  charged?: number;
   submitStartedAt?: number;
   submitAttempts?: number;
   providerComplete?: boolean;
@@ -157,10 +159,10 @@ function openTable<Row extends { id: string; createdAt: string; status: Status }
 export type JobStore = ReturnType<typeof openJobs>;
 
 export function summarize(job: Job): JobSummary {
-  const { id, createdAt, status, resolution, sourceInfo, estimate, audio, draft, draftOf, finalizedAs } = job;
+  const { id, createdAt, status, resolution, sourceInfo, estimate, audio, mode, draft, draftOf, finalizedAs } = job;
   return {
     id, createdAt, status, model: job.model ?? defaultRecastModel, resolution, sourceInfo, estimate, sourceName: job.source.name,
-    audio, draft, draftOf, finalizedAs,
+    audio, mode, draft, draftOf, finalizedAs,
   };
 }
 
@@ -177,5 +179,6 @@ export function describe(job: Job): JobDetail {
       : undefined,
     issue: job.issue,
     requestId: job.requestId,
+    charged: job.charged,
   };
 }

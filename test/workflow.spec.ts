@@ -8,16 +8,19 @@ import { signInPage, testPassword } from './auth-fixture.ts';
 import {
   finalizePath, fixture, genjutsuPath, modelPath, providerFixture, providerOrigin, seedancePath, testCredential,
 } from './provider-fixture.ts';
+import { hotapiFixture, hotapiKey, hotapiOrigin, minimaxPath } from './hotapi-fixture.ts';
 
 test('recasts a local clip, downloads it, and finds it after restart', async ({ page }, info) => {
   const port = 3400 + info.workerIndex;
   const origin = 'http://127.0.0.1:' + port;
   const dataDirectory = await mkdtemp(join(tmpdir(), 'generate-studio-browser-'));
   const upstream = providerFixture();
+  const hotapi = hotapiFixture();
   const ffmpeg = await findOnPath('ffmpeg');
   const start = async () => {
     const studio = await createApp({
       password: testPassword, dataDirectory, origin, webDirectory: resolve('dist'), credential: testCredential, transport: upstream.transport, ffmpeg,
+      hotapiCredential: hotapiKey, hotapiTransport: hotapi.transport,
     });
     await studio.app.listen({ host: '127.0.0.1', port });
     await studio.recover();
@@ -110,6 +113,35 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
     await expect(details.getByRole('button', { name: 'View final' })).toBeVisible();
     expect(upstream.calls.filter(call => call.url.startsWith(providerOrigin + '/bytedance/')).map(call => new URL(call.url).pathname))
       .toEqual([seedancePath, finalizePath]);
+
+    // MiniMax H3 Recast, under HotAPI: a mode instead of a resolution, and a prompt that tags each person once there are two.
+    await page.getByRole('button', { name: 'New recast' }).click();
+    await expect(page.getByRole('group', { name: 'Higgsfield', exact: true }).getByRole('radio')).toHaveCount(3);
+    await expect(page.getByRole('group', { name: 'HotAPI', exact: true }).getByRole('radio')).toHaveCount(1);
+    await page.getByText('MiniMax H3 Recast', { exact: true }).click();
+    await expect(page.getByRole('radio', { name: /^MiniMax H3 Recast/ })).toBeChecked();
+    await expect(page.getByText('MiniMax H3 Recast / Character Recast', { exact: true })).toBeVisible();
+    await expect(page.getByText('MP4 · 5–16 seconds · up to 25 MB')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Output resolution' })).toHaveCount(0);
+    await expect(page.getByRole('radio', { name: /^Normal/ })).toBeChecked();
+    await page.getByLabel('Source video file').setInputFiles(fixture('vertical.mp4'));
+    await page.getByLabel('Reference image files').setInputFiles([fixture('reference.png'), fixture('reference.jpg')]);
+    await expect(page.getByText('2 / 3', { exact: true })).toBeVisible();
+    await expect(page.getByText('≈$0.10', { exact: true })).toBeVisible();
+    await page.getByText('Planner', { exact: true }).click();
+    await expect(page.getByText('≈$0.50', { exact: true })).toBeVisible();
+    await expect(page.getByText(/name each one in the prompt, in order: <Character1>, <Character2>/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Generate video' })).toBeDisabled();
+    await page.getByLabel(/^Prompt/).fill('Replace <Character1> with the person in image 1 and <Character2> with the person in image 2.');
+    await expect(page.getByText(/name each one in the prompt/)).toBeHidden();
+    await page.getByRole('button', { name: 'Generate video' }).click();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
+    await expect(details.getByText('Planner · whole body')).toBeVisible();
+    await expect(details.getByText('$0.60', { exact: true })).toBeVisible();
+    await expect(details.getByText(/HotAPI task/)).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Job history' }).getByText(/MiniMax · Planner · ≈\$0\.50/)).toBeVisible();
+    const minimax = hotapi.calls.filter(call => call.url === hotapiOrigin + minimaxPath);
+    expect(minimax.map(call => (call.body as { mode: string }).mode)).toEqual(['planner']);
 
     await page.getByRole('link', { name: 'Generate Studio' }).click();
     await expect(page).toHaveURL(origin + '/');

@@ -1,10 +1,11 @@
 import { rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { defaultRecastModel, recastModels, seedanceFinalizePath } from '../shared/recast.ts';
+import { defaultRecastMode, defaultRecastModel, modelSpec, providerKeys, providerNames, recastModels, seedanceFinalizePath } from '../shared/recast.ts';
+import type { Provider } from '../shared/recast.ts';
 import { startProcess } from './executables.ts';
 import { createJobRunner, realTiming } from './job-runner.ts';
-import { ProviderError } from './higgsfield.ts';
-import type { Higgsfield } from './higgsfield.ts';
+import { ProviderError } from './provider.ts';
+import type { ProviderStatus, RecastBody, RecastProvider } from './provider.ts';
 import { outputFile, outputPart, videoOutputAsset } from './jobs.ts';
 import type { SaveArtifact } from './content-library.ts';
 import type { Job, JobStore } from './jobs.ts';
@@ -12,7 +13,12 @@ import { inspectVideo, saveOutput, videoCodec } from './media.ts';
 
 const submissionWindow = 15 * 60_000;
 const pollingWindow = 30 * 60_000;
-const unconfirmed = 'Check the Higgsfield Requests page for this run before starting another generation.';
+const unconfirmed: Record<Provider, string> = {
+  higgsfield: 'Check the Higgsfield Requests page for this run before starting another generation.',
+  hotapi: 'Check the task list in the HotAPI dashboard for this run before starting another generation.',
+};
+/** HotAPI asks for at least 5 seconds between status checks on video tasks. */
+const firstPoll: Record<Provider, number> = { higgsfield: 2000, hotapi: 5000 };
 const audioPart = 'result.audio.part';
 
 /** ffmpeg arguments that keep the result's video as is and replace its audio with the source's, if the source has any. */
@@ -29,14 +35,16 @@ function explain(error: unknown, fallback: string) {
 }
 
 export function createWorker(
-  store: JobStore, root: string, provider: Higgsfield,
+  store: JobStore, root: string, providers: Partial<Record<Provider, RecastProvider>>,
   report: (message: string) => void,
   timing = realTiming, saveArtifact: SaveArtifact, ffmpeg?: string,
 ) {
   const runner = createJobRunner(store.next, processJob, report);
   const { signal } = runner;
 
-  async function upload(path: string, type: string) {
+  const providerOf = (job: Job): Provider => modelSpec(job.model ?? defaultRecastModel).provider;
+
+  async function upload(provider: RecastProvider, path: string, type: string) {
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await provider.upload(path, type, signal);
@@ -50,8 +58,9 @@ export function createWorker(
     }
   }
 
-  async function submit(job: Job) {
+  async function submit(job: Job, provider: RecastProvider) {
     const body = job.submitBody!;
+    const name = providerOf(job);
     const started = job.submitStartedAt ?? timing.now();
     let delay = 1500;
     let uncertain = Boolean(job.submitAttempts);
@@ -60,10 +69,10 @@ export function createWorker(
       signal.throwIfAborted();
       const attempt = (job.submitAttempts ?? 0) + 1;
       job = store.update(job, 'submitting', { submitStartedAt: started, submitAttempts: attempt });
-      let requestId: string;
+      let receipt: Awaited<ReturnType<RecastProvider['submit']>>;
       try {
         const path = 'draft_id' in body ? seedanceFinalizePath : recastModels[job.model ?? defaultRecastModel].path;
-        requestId = await provider.submit(path, body, job.id, signal);
+        receipt = await provider.submit(path, body, job.id, signal);
       } catch (error) {
         signal.throwIfAborted();
         if (!(error instanceof ProviderError) || !error.transient) {
@@ -78,12 +87,12 @@ export function createWorker(
         delay = Math.min(delay * 2, 30_000);
         continue;
       }
-      return store.update(job, 'queued', { requestId, submitBody: undefined });
+      return store.update(job, 'queued', { requestId: receipt.requestId, charged: receipt.charged, submitBody: undefined });
     }
     if (!uncertain && rateLimitError) {
       return store.update(job, 'failed', { issue: rateLimitError.message, submitBody: undefined });
     }
-    return store.update(job, 'unconfirmed', { issue: unconfirmed, submitBody: undefined });
+    return store.update(job, 'unconfirmed', { issue: unconfirmed[name], submitBody: undefined });
   }
 
   /** Swaps the source's audio into the result. Running it again on a finished result gives the same file. */
@@ -107,7 +116,8 @@ export function createWorker(
     await rename(join(directory, audioPart), join(directory, outputFile));
   }
 
-  async function track(job: Job, directory: string) {
+  async function track(job: Job, directory: string, provider: RecastProvider) {
+    const name = providerNames[providerOf(job)];
     const destination = join(directory, outputFile);
     const publish = async (info: Awaited<ReturnType<typeof inspectVideo>>) => {
       let outputInfo = info;
@@ -135,16 +145,16 @@ export function createWorker(
     }
 
     const deadline = timing.now() + pollingWindow;
-    let interval = 2000;
+    let interval = firstPoll[providerOf(job)];
     let failures = 0;
     let downloadFailures = 0;
     while (timing.now() < deadline) {
       signal.throwIfAborted();
       if (job.expiresAt && Date.parse(job.expiresAt) <= timing.now()) {
-        store.update(job, 'failed', { issue: 'The Higgsfield output expired before it was saved locally.' });
+        store.update(job, 'failed', { issue: `The ${name} output expired before it was saved locally.` });
         return;
       }
-      let result: Awaited<ReturnType<Higgsfield['status']>>;
+      let result: ProviderStatus;
       try {
         result = await provider.status(job.requestId!, signal);
       } catch (error) {
@@ -156,14 +166,14 @@ export function createWorker(
           interval = Math.min(interval * 1.5, 10_000);
           continue;
         }
-        store.update(job, 'paused', { issue: explain(error, 'Could not check the Higgsfield request. Select Resume to check again.') });
+        store.update(job, 'paused', { issue: explain(error, `Could not check the ${name} request. Select Resume to check again.`) });
         return;
       }
       failures = 0;
 
       if (result.status === 'completed') {
         if (result.expiresAt && Date.parse(result.expiresAt) <= timing.now()) {
-          store.update(job, 'failed', { issue: 'The Higgsfield output expired before it was saved locally.', expiresAt: result.expiresAt });
+          store.update(job, 'failed', { issue: `The ${name} output expired before it was saved locally.`, expiresAt: result.expiresAt });
           return;
         }
         job = store.update(job, 'saving', { providerComplete: true, expiresAt: result.expiresAt });
@@ -179,17 +189,23 @@ export function createWorker(
             await timing.wait(wait, signal);
             continue;
           }
-          store.update(job, 'paused', { issue: 'Higgsfield finished the run, but the video could not be saved. Check available disk space and select Resume.' });
+          store.update(job, 'paused', { issue: `${name} finished the run, but the video could not be saved. Check available disk space and select Resume.` });
           return;
         }
         await publish(info);
         return;
       }
       if (result.status === 'failed' || result.status === 'nsfw' || result.status === 'canceled') {
+        const detail = result.detail ? ` ${name} said: ${result.detail}` : '';
         const terminal = {
-          failed: { status: 'failed', issue: 'Higgsfield could not finish this generation. Review the source and references, or check the request in the Higgsfield console.' },
-          nsfw: { status: 'moderated', issue: 'Higgsfield rejected the input or result during content moderation.' },
-          canceled: { status: 'canceled', issue: 'The generation was canceled at Higgsfield.' },
+          failed: {
+            status: 'failed',
+            issue: result.detail
+              ? `${name} could not finish this generation.${detail}`
+              : `${name} could not finish this generation. Review the source and references, or check the request in the ${name} console.`,
+          },
+          nsfw: { status: 'moderated', issue: `${name} rejected the input or result during content moderation.${detail}` },
+          canceled: { status: 'canceled', issue: `The generation was canceled at ${name}.` },
         } as const;
         const { status, issue } = terminal[result.status];
         store.update(job, status, { issue });
@@ -203,32 +219,47 @@ export function createWorker(
     store.update(job, 'paused', { issue: 'Automatic monitoring timed out. Select Resume to check this same request.' });
   }
 
+  /** The body to submit, built from the uploaded media's URLs. */
+  function requestBody(job: Job, videoUrl: string, imageUrls: string[]): RecastBody {
+    const spec = modelSpec(job.model ?? defaultRecastModel);
+    if (spec.modes) {
+      return { video_url: videoUrl, reference_image_urls: imageUrls, mode: job.mode ?? defaultRecastMode, ...(job.prompt ? { prompt: job.prompt } : {}) };
+    }
+    const swap = { video_url: videoUrl, image_urls: imageUrls, prompt: job.prompt, resolution: job.resolution };
+    return spec.options ? { ...swap, generate_audio: job.audio === 'generate', ...(job.draft ? { draft: true } : {}) } : swap;
+  }
+
   async function processJob(job: Job) {
     const directory = join(root, 'jobs', job.id);
+    const providerId = providerOf(job);
+    const provider = providers[providerId];
+    if (!provider) {
+      // The key was removed after this job was queued.
+      const setKey = `Set ${providerKeys[providerId]} on the server and restart the studio`;
+      if (job.requestId) store.update(job, 'paused', { issue: setKey + ', then select Resume.' });
+      else if (job.submitAttempts) store.update(job, 'unconfirmed', { issue: unconfirmed[providerId], submitBody: undefined });
+      else store.update(job, 'failed', { issue: setKey + ', then generate again. Nothing was sent.' });
+      return;
+    }
     // A 1080p Seedance final arrives with its body; it refers to the draft, so nothing is uploaded.
     if (!job.requestId && !job.submitAttempts && !job.submitBody) {
       job = store.update(job, 'uploading');
       let videoUrl: string;
       const imageUrls: string[] = [];
       try {
-        videoUrl = await upload(join(directory, job.source.file), job.source.contentType);
+        videoUrl = await upload(provider, join(directory, job.source.file), job.source.contentType);
         for (const reference of job.references) {
-          imageUrls.push(await upload(join(directory, reference.file), reference.contentType));
+          imageUrls.push(await upload(provider, join(directory, reference.file), reference.contentType));
         }
       } catch (error) {
         signal.throwIfAborted();
         store.update(job, 'failed', { issue: explain(error, 'The studio could not upload the source and references. Check that the local files are available.') });
         return;
       }
-      const swap = { video_url: videoUrl, image_urls: imageUrls, prompt: job.prompt, resolution: job.resolution };
-      job = store.update(job, 'submitting', {
-        submitBody: recastModels[job.model ?? defaultRecastModel].options
-          ? { ...swap, generate_audio: job.audio === 'generate', ...(job.draft ? { draft: true } : {}) }
-          : swap,
-      });
+      job = store.update(job, 'submitting', { submitBody: requestBody(job, videoUrl, imageUrls) });
     }
-    if (!job.requestId) job = await submit(job);
-    if (job.requestId) await track(job, directory);
+    if (!job.requestId) job = await submit(job, provider);
+    if (job.requestId) await track(job, directory, provider);
   }
 
   return runner;

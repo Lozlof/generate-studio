@@ -38,6 +38,7 @@ const studio = await createApp({
   publicOrigin: publicOrigin.origin,
   devOrigin: dev ? devWebOrigin : undefined,
   credential: process.env.HF_KEY,
+  hotapiCredential: process.env.HOTAPI_API_KEY,
   bflCredential: process.env.BFL_API_KEY,
   runwayCredential: process.env.RUNWAYML_API_SECRET,
   ytDlp: await findYtDlp().then(path => path ? [path] : undefined),

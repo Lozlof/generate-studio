@@ -56,6 +56,7 @@ test('trims an upload with the handles and fields, then trims a Content video', 
     const fits = page.getByRole('group', { name: 'Fits' });
     await expect(fits.getByText(/Genjutsu Light/)).toContainText('does not fit');
     await expect(fits.getByText(/Genjutsu 4–30/)).toContainText('does not fit');
+    await expect(fits.getByText(/MiniMax H3 Recast 5–16/)).toContainText('does not fit');
     await expect(fits.getByText(/Video Edit/)).toContainText('fits');
     await expect(page.getByRole('slider', { name: 'Trim end' })).toHaveAttribute('aria-valuetext', '0:03.0');
 
@@ -95,6 +96,8 @@ test('trims an upload with the handles and fields, then trims a Content video', 
     await end.fill('4.5');
     await expect(fits.getByText(/Genjutsu Light/)).not.toContainText('does not fit');
     await expect(fits.getByText(/Genjutsu 4–30/)).not.toContainText('does not fit');
+    // Four seconds is still under MiniMax H3 Recast's five-second minimum.
+    await expect(fits.getByText(/MiniMax H3 Recast 5–16/)).toContainText('does not fit');
     await page.getByRole('button', { name: 'Save trim' }).click();
     await expect(download).toBeVisible({ timeout: 20_000 });
     await expect(details.getByText('Saved in Content › Artifacts as vertical (0.5s–4.5s).mp4.')).toBeVisible();

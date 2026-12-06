@@ -280,6 +280,11 @@ textarea { width: 100%; min-height: 116px; resize: vertical; padding: 10px; back
 
 /* Recast model cards: the same hidden-radio pattern as the resolution options, with more detail. */
 .model-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.provider-group { display: grid; gap: 6px; }
+.provider-group + .provider-group { margin-top: 10px; }
+/* A provider name centered between two rules: ── HotAPI ── */
+.provider-heading { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--subtle); }
+.provider-heading::before, .provider-heading::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .model-options label { position: relative; min-width: 0; }
 .model-options input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .model-options span { display: grid; gap: 2px; height: 100%; padding: 9px 10px; border: 1px solid #474752; border-radius: 8px; background: #282a31; cursor: pointer; }
