@@ -12,20 +12,20 @@ import { findOnPath } from '../src/server/executables.ts';
 import { summarize } from '../src/server/jobs.ts';
 import { inspectVideo } from '../src/server/media.ts';
 import { aspectLabel, estimateCost, limits, recastSourceIssue } from '../src/shared/recast.ts';
-import { finished, fixture, genjutsuPath, modelPath, providerFixture, providerId, providerOrigin, simulatedClock, testCredential } from './provider-fixture.ts';
+import { finalizePath, finished, fixture, genjutsuPath, modelPath, providerFixture, seedancePath, providerId, providerOrigin, simulatedClock, testCredential } from './provider-fixture.ts';
 import { signIn, testPassword } from './auth-fixture.ts';
 import { uploadRef } from './upload-fixture.ts';
 
 const origin = 'http://127.0.0.1:3000';
 const headers: Record<string, string> = { host: new URL(origin).host, origin };
 
-async function setup(t: TestContext, transport?: typeof fetch) {
+async function setup(t: TestContext, transport?: typeof fetch, extra: { ffmpeg?: string } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'generate-studio-test-'));
   let studio: Awaited<ReturnType<typeof createApp>> | undefined;
   const start = async (next: typeof fetch | null = transport ?? null) => {
     studio = await createApp({
       password: testPassword, dataDirectory: root, origin, transport: next ?? undefined,
-      credential: next ? testCredential : undefined, timing: simulatedClock(),
+      credential: next ? testCredential : undefined, timing: simulatedClock(), ...extra,
     });
     headers.cookie = await signIn(studio.app, headers);
     current = studio.app;
@@ -209,6 +209,149 @@ test('submits Genjutsu jobs to their own endpoint with its limits and rates', as
   // Jobs saved before models could be chosen have no model and were Genjutsu Light jobs.
   const { model: _model, ...older } = store.get(id)!;
   assert.equal(summarize(older).model, 'genjutsu-light');
+});
+
+test('runs Seedance edits with audio choices, refuses what it cannot take, and finalizes drafts at 1080p', async t => {
+  const ffmpeg = await findOnPath('ffmpeg');
+  if (!ffmpeg) throw new Error('This test needs ffmpeg on the PATH.');
+  const upstream = providerFixture();
+  const { studio: { app, worker, store }, root } = await setup(t, upstream.transport, { ffmpeg });
+  // A source with an AAC tone; the fake Higgsfield returns the silent vertical.mp4 as every result.
+  const toned = join(root, 'toned.mp4');
+  await promisify(execFile)(ffmpeg, ['-v', 'error', '-i', fixture('vertical.mp4'), '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5',
+    '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-shortest', toned]);
+  const streams = async (path: string) => (await promisify(execFile)(ffmpeg.replace(/ffmpeg$/, 'ffprobe'),
+    ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', path])).stdout.trim().split('\n');
+  const send = async (fields: Record<string, unknown>, source: string = toned, id = randomUUID()) => {
+    const form = await payload();
+    form.payload.source = await uploadRef(app, headers, await readFile(source), 'clip.mp4');
+    const response = await app.inject({ method: 'PUT', url: '/api/jobs/' + id, ...form, payload: { ...form.payload, model: 'seedance', ...fields } });
+    return { id, response };
+  };
+  const run = async (fields: Record<string, unknown>) => {
+    const { id, response } = await send(fields);
+    assert.equal(response.statusCode, 202, response.body);
+    await worker?.kick();
+    return (await app.inject({ url: '/api/jobs/' + id, headers })).json();
+  };
+  const refused = async (fields: Record<string, unknown>, issue: RegExp, source?: string) => {
+    const { response } = await send(fields, source);
+    assert.equal(response.statusCode, 400, response.body);
+    assert.match(response.json().error, issue);
+  };
+  const bodies = () => upstream.calls.filter(call => call.url.startsWith(providerOrigin + '/bytedance/'));
+
+  await refused({ prompt: '  ' }, /Seedance 2\.5 needs a prompt, such as "Replace the person/);
+  await refused({ audio: 'loud' }, /supported audio option/);
+  await refused({ draft: 'yes' }, /Draft must be on or off/);
+  await refused({ model: 'genjutsu', audio: 'silent' }, /Genjutsu has no audio or draft settings/);
+  await refused({}, /Seedance 2\.5 needs at least 24 FPS/, fixture('low-fps.mp4'));
+  assert.deepEqual(store.list(), []);
+
+  // Keep source audio: Seedance makes no sound, and ffmpeg puts the source's track on the result.
+  const kept = await run({ resolution: '720p' });
+  assert.equal(kept.status, 'ready', kept.issue);
+  assert.deepEqual([kept.model, kept.audio, kept.draft], ['seedance', 'source', undefined]);
+  assert.equal(kept.estimate, estimateCost(5, 3264));
+  assert.equal(kept.output.codec, 'avc');
+  assert.deepEqual((await streams(join(root, 'jobs', kept.id, 'result.mp4'))).sort(), ['audio', 'video']);
+  assert.deepEqual(await readdir(join(root, 'jobs', kept.id)).then(names => names.filter(name => name.includes('part'))), []);
+  assert.equal(bodies()[0].url, providerOrigin + seedancePath);
+  assert.deepEqual(bodies()[0].body, {
+    video_url: 'https://cdn.example.test/input-1', image_urls: ['https://cdn.example.test/input-2'],
+    prompt: 'Swap the subject.', resolution: '720p', generate_audio: false,
+  });
+
+  const silent = await run({ audio: 'silent', resolution: '1080p' });
+  assert.deepEqual(await streams(join(root, 'jobs', silent.id, 'result.mp4')), ['video']);
+  assert.equal((bodies().at(-1)!.body as { generate_audio: boolean }).generate_audio, false);
+  const generated = await run({ audio: 'generate' });
+  assert.equal((bodies().at(-1)!.body as { generate_audio: boolean }).generate_audio, true);
+  assert.equal(generated.audio, 'generate');
+
+  // A draft is made at 480p whatever was selected, then finalized as a new 1080p job without uploading again.
+  const draft = await run({ draft: true, resolution: '1080p' });
+  assert.deepEqual([draft.status, draft.draft, draft.resolution], ['ready', true, '480p']);
+  assert.equal(draft.estimate, estimateCost(5, 1387));
+  assert.equal((bodies().at(-1)!.body as { draft?: boolean }).draft, true);
+  const uploadsBefore = upstream.calls.filter(call => call.method === 'PUT').length;
+
+  const notDraft = await app.inject({ method: 'POST', url: '/api/jobs/' + silent.id + '/finalize', headers, payload: { id: randomUUID() } });
+  assert.equal(notDraft.statusCode, 409);
+  const finalId = randomUUID();
+  const finalize = () => app.inject({ method: 'POST', url: '/api/jobs/' + draft.id + '/finalize', headers, payload: { id: finalId } });
+  const created = await finalize();
+  assert.equal(created.statusCode, 202, created.body);
+  assert.deepEqual((await finalize()).json().id, finalId);
+  await worker?.kick();
+  const final = (await app.inject({ url: '/api/jobs/' + finalId, headers })).json();
+  assert.equal(final.status, 'ready', final.issue);
+  assert.deepEqual([final.model, final.resolution, final.audio, final.draftOf], ['seedance', '1080p', 'source', draft.id]);
+  assert.equal(final.estimate, estimateCost(5, 7858));
+  assert.deepEqual(bodies().at(-1)!.url, providerOrigin + finalizePath);
+  assert.deepEqual(bodies().at(-1)!.body, { draft_id: providerId, resolution: '1080p' });
+  assert.equal(upstream.calls.filter(call => call.method === 'PUT').length, uploadsBefore);
+  assert.deepEqual((await streams(join(root, 'jobs', finalId, 'result.mp4'))).sort(), ['audio', 'video']);
+  const linked = await stat(join(root, 'jobs', finalId, 'source.mp4'));
+  assert.equal(linked.ino, (await stat(join(root, 'jobs', draft.id, 'source.mp4'))).ino);
+  assert.equal((await app.inject({ url: '/api/jobs/' + draft.id, headers })).json().finalizedAs, finalId);
+  const again = await app.inject({ method: 'POST', url: '/api/jobs/' + draft.id + '/finalize', headers, payload: { id: randomUUID() } });
+  assert.equal(again.statusCode, 409);
+  assert.match(again.json().error, /already been finalized/);
+  // The final reuses the draft's uploads, so Content gains no second copy of the source.
+  assert.equal(store.content.list().filter(item => item.kind === 'uploads' && item.contentType === 'video/mp4').length, 4);
+
+  // Drafts older than seven days are refused.
+  const old = await run({ draft: true });
+  store.update(store.get(old.id)!, 'ready', { createdAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString() });
+  const expired = await app.inject({ method: 'POST', url: '/api/jobs/' + old.id + '/finalize', headers, payload: { id: randomUUID() } });
+  assert.equal(expired.statusCode, 409);
+  assert.match(expired.json().error, /seven days/);
+});
+
+test('replays an interrupted 1080p finalization with the same body and key after a restart', async t => {
+  let submitting!: () => void;
+  const waiting = new Promise<void>(resolve => { submitting = resolve; });
+  const first = providerFixture({
+    submit(attempt, signal) {
+      if (attempt === 1) return Response.json({ status: 'queued', request_id: providerId });
+      submitting();
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+  });
+  const { studio, close, start } = await setup(t, first.transport);
+  const draftId = randomUUID();
+  const form = await payload();
+  const created = await studio.app.inject({
+    method: 'PUT', url: '/api/jobs/' + draftId, ...form, payload: { ...form.payload, model: 'seedance', audio: 'silent', draft: true },
+  });
+  assert.equal(created.statusCode, 202, created.body);
+  await studio.worker?.kick();
+  assert.equal(studio.store.get(draftId)?.status, 'ready');
+  const finalId = randomUUID();
+  assert.equal((await studio.app.inject({ method: 'POST', url: '/api/jobs/' + draftId + '/finalize', headers, payload: { id: finalId } })).statusCode, 202);
+  await waiting;
+  await close();
+
+  const second = providerFixture();
+  const reopened = await start(second.transport);
+  await reopened.recover();
+  await reopened.worker?.kick();
+  assert.equal(reopened.store.get(finalId)?.status, 'ready');
+  const original = first.calls.filter(call => call.url.endsWith(finalizePath));
+  assert.equal(second.calls[0].url, providerOrigin + finalizePath);
+  assert.deepEqual(second.calls[0].body, original[0].body);
+  assert.equal(second.calls[0].headers.get('idempotency-key'), finalId);
+  assert.equal(second.calls.some(call => call.method === 'PUT'), false);
+});
+
+test('refuses Keep source audio without ffmpeg', async t => {
+  const { studio: { app } } = await setup(t, providerFixture().transport);
+  const form = await payload();
+  const response = await app.inject({ method: 'PUT', url: '/api/jobs/' + randomUUID(), ...form, payload: { ...form.payload, model: 'seedance' } });
+  assert.equal(response.statusCode, 400);
+  assert.match(response.json().error, /Install ffmpeg/);
+  assert.equal((await app.inject({ url: '/api/config', headers })).json().ffmpeg, false);
 });
 
 test('replays the persisted submission after a restart before the receipt', async t => {

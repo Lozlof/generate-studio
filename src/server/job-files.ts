@@ -1,7 +1,20 @@
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, link, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { jobIdPattern } from './jobs.ts';
 import { InputError } from './media.ts';
+
+/**
+ * Hard-links a file into a job: instant, no extra disk, and unaffected if the original is deleted later,
+ * because job and Content files are never changed in place. Copies when a link is not possible.
+ */
+export async function linkOrCopy(from: string, to: string) {
+  try {
+    await link(from, to);
+  } catch {
+    await copyFile(from, to, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  }
+}
 
 export function availableJob<Job extends { status: string }>(job: Job): Job {
   if (job.status === 'deleting') throw new InputError('Deletion is pending for this job.', 409);

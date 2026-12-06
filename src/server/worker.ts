@@ -1,17 +1,27 @@
-import { stat } from 'node:fs/promises';
+import { rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { defaultRecastModel, recastModels } from '../shared/recast.ts';
+import { defaultRecastModel, recastModels, seedanceFinalizePath } from '../shared/recast.ts';
+import { startProcess } from './executables.ts';
 import { createJobRunner, realTiming } from './job-runner.ts';
 import { ProviderError } from './higgsfield.ts';
 import type { Higgsfield } from './higgsfield.ts';
 import { outputFile, outputPart, videoOutputAsset } from './jobs.ts';
 import type { SaveArtifact } from './content-library.ts';
 import type { Job, JobStore } from './jobs.ts';
-import { inspectVideo, saveOutput } from './media.ts';
+import { inspectVideo, saveOutput, videoCodec } from './media.ts';
 
 const submissionWindow = 15 * 60_000;
 const pollingWindow = 30 * 60_000;
 const unconfirmed = 'Check the Higgsfield Requests page for this run before starting another generation.';
+const audioPart = 'result.audio.part';
+
+/** ffmpeg arguments that keep the result's video as is and replace its audio with the source's, if the source has any. */
+export function sourceAudioArguments(result: string, source: string, output: string) {
+  return [
+    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', result, '-i', source,
+    '-map', '0:v:0', '-map', '1:a:0?', '-c', 'copy', '-shortest', '-movflags', '+faststart', '-f', 'mp4', output,
+  ];
+}
 
 function explain(error: unknown, fallback: string) {
   if (!(error instanceof ProviderError)) return fallback;
@@ -21,7 +31,7 @@ function explain(error: unknown, fallback: string) {
 export function createWorker(
   store: JobStore, root: string, provider: Higgsfield,
   report: (message: string) => void,
-  timing = realTiming, saveArtifact: SaveArtifact,
+  timing = realTiming, saveArtifact: SaveArtifact, ffmpeg?: string,
 ) {
   const runner = createJobRunner(store.next, processJob, report);
   const { signal } = runner;
@@ -52,7 +62,8 @@ export function createWorker(
       job = store.update(job, 'submitting', { submitStartedAt: started, submitAttempts: attempt });
       let requestId: string;
       try {
-        requestId = await provider.submit(recastModels[job.model ?? defaultRecastModel].path, body, job.id, signal);
+        const path = 'draft_id' in body ? seedanceFinalizePath : recastModels[job.model ?? defaultRecastModel].path;
+        requestId = await provider.submit(path, body, job.id, signal);
       } catch (error) {
         signal.throwIfAborted();
         if (!(error instanceof ProviderError) || !error.transient) {
@@ -75,11 +86,46 @@ export function createWorker(
     return store.update(job, 'unconfirmed', { issue: unconfirmed, submitBody: undefined });
   }
 
+  /** Swaps the source's audio into the result. Running it again on a finished result gives the same file. */
+  async function keepSourceAudio(job: Job, directory: string) {
+    if (!ffmpeg) throw new Error('Install ffmpeg and restart the studio, then select Resume.');
+    await rm(join(directory, audioPart), { force: true });
+    let lastError = '';
+    const remux = startProcess([ffmpeg, ...sourceAudioArguments(outputFile, job.source.file, audioPart)], {
+      cwd: directory,
+      onStderr(line) { if (line.trim()) lastError = line.trim(); },
+    });
+    const stop = () => remux.stop();
+    signal.addEventListener('abort', stop, { once: true });
+    const code = await remux.exited.finally(() => signal.removeEventListener('abort', stop));
+    signal.throwIfAborted();
+    if (code !== 0) {
+      await rm(join(directory, audioPart), { force: true });
+      throw new Error('The source audio could not be added' + (lastError ? ': ' + lastError.slice(0, 300) : '.') + ' Select Resume to try again.');
+    }
+    await inspectVideo(join(directory, audioPart), false);
+    await rename(join(directory, audioPart), join(directory, outputFile));
+  }
+
   async function track(job: Job, directory: string) {
     const destination = join(directory, outputFile);
-    const publish = (outputInfo: Awaited<ReturnType<typeof inspectVideo>>) => saveArtifact(directory, videoOutputAsset('recast', job.id),
-      () => store.update(job, 'ready', { outputInfo, issue: undefined }),
-      issue => store.update(job, 'paused', { issue }));
+    const publish = async (info: Awaited<ReturnType<typeof inspectVideo>>) => {
+      let outputInfo = info;
+      if (job.audio === 'source') {
+        try {
+          await keepSourceAudio(job, directory);
+          outputInfo = await inspectVideo(destination, false);
+        } catch (error) {
+          signal.throwIfAborted();
+          store.update(job, 'paused', { issue: error instanceof Error ? error.message : 'The source audio could not be added.' });
+          return;
+        }
+      }
+      const outputCodec = await videoCodec(destination);
+      await saveArtifact(directory, videoOutputAsset('recast', job.id),
+        () => store.update(job, 'ready', { outputInfo, outputCodec, issue: undefined }),
+        issue => store.update(job, 'paused', { issue }));
+    };
     if (job.providerComplete && await stat(destination).then(info => info.isFile(), () => false)) {
       const info = await inspectVideo(destination, false).catch(() => undefined);
       if (info) {
@@ -159,7 +205,8 @@ export function createWorker(
 
   async function processJob(job: Job) {
     const directory = join(root, 'jobs', job.id);
-    if (!job.requestId && !job.submitAttempts) {
+    // A 1080p Seedance final arrives with its body; it refers to the draft, so nothing is uploaded.
+    if (!job.requestId && !job.submitAttempts && !job.submitBody) {
       job = store.update(job, 'uploading');
       let videoUrl: string;
       const imageUrls: string[] = [];
@@ -173,8 +220,11 @@ export function createWorker(
         store.update(job, 'failed', { issue: explain(error, 'The studio could not upload the source and references. Check that the local files are available.') });
         return;
       }
+      const swap = { video_url: videoUrl, image_urls: imageUrls, prompt: job.prompt, resolution: job.resolution };
       job = store.update(job, 'submitting', {
-        submitBody: { video_url: videoUrl, image_urls: imageUrls, prompt: job.prompt, resolution: job.resolution },
+        submitBody: recastModels[job.model ?? defaultRecastModel].options
+          ? { ...swap, generate_audio: job.audio === 'generate', ...(job.draft ? { draft: true } : {}) }
+          : swap,
       });
     }
     if (!job.requestId) job = await submit(job);

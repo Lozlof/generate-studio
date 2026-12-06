@@ -5,7 +5,8 @@ import staticFiles from '@fastify/static';
 import Fastify, { LogController } from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import {
-  defaultRecastModel, estimateCost, isRecastModel, isResolution, limits, recastModels, recastSourceIssue, resolutions,
+  defaultRecastModel, draftExpired, estimateCost, isRecastAudio, isRecastModel, isResolution, limits, recastModels,
+  recastSourceIssue, resolutions, seedancePromptExample,
 } from '../shared/recast.ts';
 import type { AppConfig } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
@@ -17,10 +18,10 @@ import { registerImageRoutes } from './image-routes.ts';
 import { createImageWorker } from './image-worker.ts';
 import { loginPage, loginStyles } from './login-page.ts';
 import { parsePublicOrigin } from './public-origin.ts';
-import { availableJob, openJobFiles } from './job-files.ts';
+import { availableJob, linkOrCopy, openJobFiles } from './job-files.ts';
 import { describe, jobIdPattern, openJobs, summarize, videoOutputAsset } from './jobs.ts';
 import type { DownloadJob, EditJob, ImageJob, Job, StoredAsset, TrimJob } from './jobs.ts';
-import { fileName, InputError, inspectReference, inspectVideo } from './media.ts';
+import { fileName, InputError, inspectRecastSource, inspectReference } from './media.ts';
 import { createRunway } from './runway.ts';
 import { openUploads, uploadRef } from './uploads.ts';
 import type { Uploads } from './uploads.ts';
@@ -62,21 +63,35 @@ function serverCredential(value: string | undefined) {
   return trimmed && /^[\x21-\x7e]+$/.test(trimmed) ? trimmed : undefined;
 }
 
-async function ingest(body: unknown, directory: string, uploads: Uploads) {
+async function ingest(body: unknown, directory: string, uploads: Uploads, hasFfmpeg: boolean) {
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
-  if (Object.keys(input).some(key => !['prompt', 'resolution', 'source', 'references', 'model'].includes(key))) {
+  if (Object.keys(input).some(key => !['prompt', 'resolution', 'source', 'references', 'model', 'audio', 'draft'].includes(key))) {
     throw new InputError('The Recast request contains an unexpected field.');
   }
-  const { prompt, resolution, source, references } = input;
+  const { prompt, source, references } = input;
   // A tab opened before models could be chosen sends no model; it used Genjutsu Light.
   const model = input.model ?? defaultRecastModel;
   if (!isRecastModel(model)) throw new InputError('Select a supported model.');
-  if (source === undefined || !Array.isArray(references) || !references.length || resolution === undefined) {
+  if (source === undefined || !Array.isArray(references) || !references.length || input.resolution === undefined) {
     throw new InputError('Choose a source video, references, and an output resolution.');
   }
-  if ((prompt !== undefined && (typeof prompt !== 'string' || prompt.length > limits.promptCharacters)) || !isResolution(resolution)) {
+  if ((prompt !== undefined && (typeof prompt !== 'string' || prompt.length > limits.promptCharacters)) || !isResolution(input.resolution)) {
     throw new InputError('Enter a prompt of at most 10,000 characters and select a supported resolution.');
   }
+  const options = recastModels[model].options;
+  if (!options && (input.audio !== undefined || input.draft !== undefined)) {
+    throw new InputError(recastModels[model].name + ' has no audio or draft settings.');
+  }
+  if (recastModels[model].promptRequired && !(typeof prompt === 'string' && prompt.trim())) {
+    throw new InputError(`${recastModels[model].name} needs a prompt, such as "${seedancePromptExample}"`);
+  }
+  const audio = options ? input.audio ?? 'source' : undefined;
+  if (audio !== undefined && !isRecastAudio(audio)) throw new InputError('Select a supported audio option.');
+  if (audio === 'source' && !hasFfmpeg) throw new InputError('Install ffmpeg and restart the studio, or choose another audio option.');
+  if (input.draft !== undefined && typeof input.draft !== 'boolean') throw new InputError('Draft must be on or off.');
+  const draft = options && input.draft === true ? true : undefined;
+  // Higgsfield makes every Seedance draft at 480p.
+  const resolution = draft ? '480p' : input.resolution;
   const choice = 'Choose one source video and at most eight reference images.';
   if (references.length > limits.maxReferences) throw new InputError(choice);
   const sourceRef = uploadRef(source, choice);
@@ -85,8 +100,8 @@ async function ingest(body: unknown, directory: string, uploads: Uploads) {
   const file = 'source.mp4';
   await uploads.claim(sourceRef, join(directory, file), { maxBytes: limits.sourceBytes, tooLarge: 'Source video exceeds the file size limit.' });
   const stored: StoredAsset = { name: fileName(sourceRef.name, file), file, contentType: 'video/mp4' };
-  const sourceInfo = await inspectVideo(join(directory, file), true);
-  const sourceIssue = recastSourceIssue(model, sourceInfo);
+  const { info: sourceInfo, fps } = await inspectRecastSource(join(directory, file));
+  const sourceIssue = recastSourceIssue(model, sourceInfo, fps);
   if (sourceIssue) throw new InputError(sourceIssue);
   const storedReferences: StoredAsset[] = [];
   for (const [index, ref] of referenceRefs.entries()) {
@@ -98,7 +113,10 @@ async function ingest(body: unknown, directory: string, uploads: Uploads) {
     await rename(temporary, join(directory, name));
     storedReferences.push({ name: fileName(ref.name, name), file: name, contentType });
   }
-  return { source: stored, sourceInfo, references: storedReferences, model, resolution, prompt: typeof prompt === 'string' ? prompt.trim() : '' };
+  return {
+    source: stored, sourceInfo, references: storedReferences, model, resolution, audio, draft,
+    prompt: typeof prompt === 'string' ? prompt.trim() : '',
+  };
 }
 
 export async function createApp(options: Options) {
@@ -119,15 +137,20 @@ export async function createApp(options: Options) {
   const store = openJobs(dataDirectory);
   const content = await openContentLibrary(dataDirectory, store.content);
   const uploads = await openUploads(dataDirectory, options.timing?.now);
-  const files = await openJobFiles<Job>(dataDirectory, 'jobs', 'staging', store,
-    (job, directory) => content.saveUploads(directory, recastUploads(job), () => store.insert(job)));
+  const files = await openJobFiles<Job>(dataDirectory, 'jobs', 'staging', store, async (job, directory) => {
+    // A 1080p final reuses its draft's source and references, which Content already holds.
+    if (!job.draftOf) return content.saveUploads(directory, recastUploads(job), () => store.insert(job));
+    store.insert(job);
+    const draft = store.get(job.draftOf);
+    if (draft) store.update(draft, draft.status, { finalizedAs: job.id });
+  });
   const imageFiles = await openJobFiles<ImageJob>(dataDirectory, 'image-jobs', 'image-staging', store.images,
     (job, directory) => content.saveUploads(directory, job.references, () => store.images.insert(job)));
   const editFiles = await openJobFiles<EditJob>(dataDirectory, 'video-edit-jobs', 'video-edit-staging', store.edits,
     (job, directory) => content.saveUploads(directory, editUploads(job), () => store.edits.insert(job)));
   const report = (message: string) => app.log.error(message);
   const worker = credential
-    ? createWorker(store, dataDirectory, createHiggsfield(credential, options.transport), report, options.timing, content.saveArtifact)
+    ? createWorker(store, dataDirectory, createHiggsfield(credential, options.transport), report, options.timing, content.saveArtifact, options.ffmpeg)
     : undefined;
   const imageWorker = bflCredential
     ? createImageWorker(store.images, imageFiles.directory, createBfl(bflCredential, options.bflTransport), report, options.timing, content.saveArtifact)
@@ -243,7 +266,7 @@ export async function createApp(options: Options) {
   content.registerRoutes(app);
 
   app.get('/api/config', (): AppConfig => ({
-    configured: Boolean(credential), limits, models: recastModels, resolutions,
+    configured: Boolean(credential), limits, models: recastModels, resolutions, ffmpeg: Boolean(options.ffmpeg),
   }));
   app.get('/api/jobs', () => store.list().map(summarize));
 
@@ -268,11 +291,44 @@ export async function createApp(options: Options) {
       throw new InputError('Reload the studio and try again.', 415);
     }
     const job = await files.create(id, async directory => {
-      const input = await ingest(request.body, directory, uploads);
+      const input = await ingest(request.body, directory, uploads, Boolean(options.ffmpeg));
       return {
         ...input, id, createdAt: new Date().toISOString(), status: 'pending',
         estimate: estimateCost(input.sourceInfo.seconds, recastModels[input.model].rates[input.resolution]),
       };
+    });
+    void worker.kick();
+    return reply.code(202).send(describe(job));
+  });
+
+  // Turns a ready Seedance draft into a new 1080p job. The browser chooses the new job's ID, so a retry returns the same job.
+  app.post<JobParams>('/api/jobs/:id/finalize', async (request, reply) => {
+    const draft = getJob(request.params.id);
+    if (!worker) throw new InputError('Set HF_KEY on the server and restart the studio.', 503);
+    const next = (request.body as { id?: unknown } | undefined)?.id;
+    if (typeof next !== 'string' || !jobIdPattern.test(next)) throw new InputError('Reload the studio and try again.');
+    const id = next.toLowerCase();
+    const existing = store.get(id);
+    if (existing) {
+      if (existing.draftOf !== draft.id) throw new InputError('That job ID is already in use.', 409);
+      return reply.code(202).send(describe(availableJob(existing)));
+    }
+    if (!draft.draft || draft.model !== 'seedance' || draft.status !== 'ready' || !draft.requestId) {
+      throw new InputError('Only a finished Seedance draft can be finalized.', 409);
+    }
+    if (draft.finalizedAs && store.get(draft.finalizedAs)) throw new InputError('This draft has already been finalized.', 409);
+    if (draftExpired(draft.createdAt, (options.timing?.now ?? Date.now)(), draft.expiresAt)) {
+      throw new InputError('Higgsfield keeps drafts for seven days. Generate a new draft to finalize.', 409);
+    }
+    const source = files.directory(draft.id);
+    const job = await files.create(id, async directory => {
+      for (const asset of [draft.source, ...draft.references]) await linkOrCopy(join(source, asset.file), join(directory, asset.file));
+      return {
+        id, createdAt: new Date().toISOString(), status: 'pending', model: 'seedance', resolution: '1080p', audio: draft.audio,
+        draftOf: draft.id, prompt: draft.prompt, source: draft.source, references: draft.references, sourceInfo: draft.sourceInfo,
+        estimate: estimateCost(draft.sourceInfo.seconds, recastModels.seedance.rates['1080p']),
+        submitBody: { draft_id: draft.requestId!, resolution: '1080p' },
+      } satisfies Job;
     });
     void worker.kick();
     return reply.code(202).send(describe(job));

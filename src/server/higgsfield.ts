@@ -5,12 +5,15 @@ import type { Resolution } from '../shared/recast.ts';
 const origin = 'https://api.higgsfield.ai';
 const statuses = ['queued', 'in_progress', 'completed', 'failed', 'nsfw', 'canceled'] as const;
 
+/** The body Recast sends: a Genjutsu object swap, a Seedance 2.5 video edit, or a Seedance draft finalization. */
 export type GenerationInput = {
   video_url: string;
   image_urls: string[];
   prompt: string;
   resolution: Resolution;
-};
+  generate_audio?: boolean;
+  draft?: true;
+} | { draft_id: string; resolution: '1080p' };
 
 type ProviderStatus = {
   status: typeof statuses[number];

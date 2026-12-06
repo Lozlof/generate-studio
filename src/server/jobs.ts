@@ -22,6 +22,8 @@ export type Job = Omit<JobSummary, 'sourceName' | 'model'> & {
   source: StoredAsset;
   references: StoredAsset[];
   outputInfo?: VideoInfo;
+  /** The result's video codec as Mediabunny names it, such as avc or hevc. */
+  outputCodec?: string;
   issue?: string;
   requestId?: string;
   submitBody?: GenerationInput;
@@ -155,8 +157,11 @@ function openTable<Row extends { id: string; createdAt: string; status: Status }
 export type JobStore = ReturnType<typeof openJobs>;
 
 export function summarize(job: Job): JobSummary {
-  const { id, createdAt, status, resolution, sourceInfo, estimate } = job;
-  return { id, createdAt, status, model: job.model ?? defaultRecastModel, resolution, sourceInfo, estimate, sourceName: job.source.name };
+  const { id, createdAt, status, resolution, sourceInfo, estimate, audio, draft, draftOf, finalizedAs } = job;
+  return {
+    id, createdAt, status, model: job.model ?? defaultRecastModel, resolution, sourceInfo, estimate, sourceName: job.source.name,
+    audio, draft, draftOf, finalizedAs,
+  };
 }
 
 export function describe(job: Job): JobDetail {
@@ -168,7 +173,7 @@ export function describe(job: Job): JobDetail {
     source: { name: job.source.name, url: base + 'source' },
     references: job.references.map((item, index) => ({ name: item.name, url: base + 'reference-' + (index + 1) })),
     output: job.status === 'ready' && job.outputInfo
-      ? { name: videoOutputAsset('recast', job.id).name, url: result, downloadUrl: result + '?download=1', info: job.outputInfo }
+      ? { name: videoOutputAsset('recast', job.id).name, url: result, downloadUrl: result + '?download=1', info: job.outputInfo, codec: job.outputCodec }
       : undefined,
     issue: job.issue,
     requestId: job.requestId,

@@ -1,11 +1,10 @@
-import { constants } from 'node:fs';
-import { copyFile, link, rename } from 'node:fs/promises';
+import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { roundTime, trimLimits, trimRangeIssue } from '../shared/trim.ts';
 import type { TrimConfig, TrimJobDetail, TrimJobSummary } from '../shared/trim.ts';
 import type { openContentLibrary } from './content-library.ts';
-import { availableJob } from './job-files.ts';
+import { availableJob, linkOrCopy } from './job-files.ts';
 import type { openJobFiles } from './job-files.ts';
 import { jobIdPattern } from './jobs.ts';
 import type { JobStore, StoredAsset, TrimJob } from './jobs.ts';
@@ -44,15 +43,6 @@ function readTimes(body: Record<string, unknown>) {
   const issue = trimRangeIssue(range.start, range.end, Number.MAX_VALUE);
   if (issue) throw new InputError(issue);
   return range;
-}
-
-/** Hard-links a Content file into the job: instant, no extra disk, and unaffected if the Content item is deleted later. */
-async function linkOrCopy(from: string, to: string) {
-  try {
-    await link(from, to);
-  } catch {
-    await copyFile(from, to, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-  }
 }
 
 export function registerTrimRoutes(

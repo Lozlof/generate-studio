@@ -7,6 +7,9 @@ export const providerId = 'fa449a0b-0ad5-4b5b-9aa9-c8186d6a507d';
 export const providerOrigin = 'https://api.higgsfield.ai';
 export const modelPath = '/higgsfield/genjutsu-light/object-swap/v1.0';
 export const genjutsuPath = '/higgsfield/genjutsu/object-swap/v1.0';
+export const seedancePath = '/bytedance/seedance-2.5/video-edit';
+export const finalizePath = '/bytedance/seedance-2.5/finalize-draft';
+const submitPaths = new Set([modelPath, genjutsuPath, seedancePath, finalizePath]);
 
 type Options = {
   submit?: (attempt: number, signal: AbortSignal) => Response | Promise<Response>;
@@ -45,7 +48,7 @@ export function providerFixture(options: Options = {}) {
       });
     }
     if (url.hostname === 'storage.example.test' && method === 'PUT') return new Response(null, { status: 204 });
-    if (url.origin === providerOrigin && (url.pathname === modelPath || url.pathname === genjutsuPath)) {
+    if (url.origin === providerOrigin && submitPaths.has(url.pathname)) {
       submissions += 1;
       intents.add(headers.get('idempotency-key') ?? 'missing');
       return options.submit?.(submissions, init!.signal!) ?? Response.json({ status: 'queued', request_id: providerId });

@@ -279,13 +279,14 @@ textarea { width: 100%; min-height: 116px; resize: vertical; padding: 10px; back
 }
 
 /* Recast model cards: the same hidden-radio pattern as the resolution options, with more detail. */
-.model-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.model-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .model-options label { position: relative; min-width: 0; }
 .model-options input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.model-options span { display: grid; gap: 3px; height: 100%; padding: 9px 10px; border: 1px solid #474752; border-radius: 8px; background: #282a31; cursor: pointer; }
+.model-options span { display: grid; gap: 2px; height: 100%; padding: 9px 10px; border: 1px solid #474752; border-radius: 8px; background: #282a31; cursor: pointer; }
 .model-options strong { font-size: 13px; color: #efebff; }
 .model-options small { font-size: 11px; line-height: 1.35; color: var(--subtle); }
 .model-options input:checked + span { background: #372e4e; border-color: #9280b8; }
 .model-options input:checked + span small { color: #d6cdf0; }
 .model-options input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
 .model-options input:disabled + span { opacity: .52; cursor: default; }
+fieldset:disabled .options span { opacity: .52; cursor: default; }

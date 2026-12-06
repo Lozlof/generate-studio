@@ -5,7 +5,6 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { imageSizeFromFile } from 'image-size/fromFile';
 import { ALL_FORMATS, FilePathSource, Input, MP4 } from 'mediabunny';
-import { limits } from '../shared/recast.ts';
 import type { VideoInfo } from '../shared/recast.ts';
 import { editDurationIssue, editLimits } from '../shared/video-edit.ts';
 
@@ -42,15 +41,34 @@ export async function writeBounded(
   return bytes;
 }
 
-export function inspectVideo(path: string, source: boolean) {
-  return inspectMp4(path, source ? 'recast-source' : 'recast-result');
+export async function inspectVideo(path: string, source: boolean): Promise<VideoInfo> {
+  const { seconds, width, height } = await inspectMp4(path, source ? 'recast-source' : 'recast-result');
+  return { seconds, width, height };
+}
+
+/** Names a video's codec, such as avc or hevc, or returns undefined if it cannot be read. */
+export async function videoCodec(path: string) {
+  const input = new Input({ source: new FilePathSource(path), formats: ALL_FORMATS });
+  try {
+    return await (await input.getPrimaryVideoTrack())?.getCodec() ?? undefined;
+  } catch {
+    return undefined;
+  } finally {
+    input.dispose();
+  }
+}
+
+/** Reads a Recast source and its average frame rate; length, size, and frame rate are checked per model by recastSourceIssue. */
+export async function inspectRecastSource(path: string) {
+  const { fps, ...info } = await inspectMp4(path, 'recast-source');
+  return { info, fps: fps ?? 0 };
 }
 
 export function inspectEditVideo(path: string, source: boolean) {
   return inspectMp4(path, source ? 'edit-source' : 'edit-result');
 }
 
-async function inspectMp4(path: string, use: 'recast-source' | 'recast-result' | 'edit-source' | 'edit-result'): Promise<VideoInfo> {
+async function inspectMp4(path: string, use: 'recast-source' | 'recast-result' | 'edit-source' | 'edit-result'): Promise<VideoInfo & { fps?: number }> {
   const source = use === 'recast-source' || use === 'edit-source';
   const input = new Input({ source: new FilePathSource(path), formats: [MP4] });
   try {
@@ -76,11 +94,8 @@ async function inspectMp4(path: string, use: 'recast-source' | 'recast-result' |
       throw new InputError('The MP4 has invalid duration or dimensions.');
     }
     if (use === 'recast-source') {
-      // Length and frame size depend on the model; see recastSourceIssue.
       const { averagePacketRate: fps } = await video.computePacketStats();
-      if (!Number.isFinite(fps) || fps < limits.minSourceFps) {
-        throw new InputError('Recast needs at least ' + limits.minSourceFps + ' FPS. Export the source at 24 or 30 FPS.');
-      }
+      return { seconds, width, height, fps: Number.isFinite(fps) ? fps : 0 };
     } else if (use === 'edit-source') {
       const issue = editDurationIssue(seconds);
       if (issue) throw new InputError(issue);
