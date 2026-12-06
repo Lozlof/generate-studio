@@ -3,7 +3,6 @@ import { isIP } from 'node:net';
 import type { Resolution } from '../shared/recast.ts';
 
 const origin = 'https://api.higgsfield.ai';
-const model = '/higgsfield/genjutsu-light/object-swap/v1.0';
 const statuses = ['queued', 'in_progress', 'completed', 'failed', 'nsfw', 'canceled'] as const;
 
 export type GenerationInput = {
@@ -134,8 +133,9 @@ export function createHiggsfield(credential: string, transport: typeof fetch = f
       await uploaded.body?.cancel().catch(() => {});
       return publicUrl;
     },
-    async submit(body: GenerationInput, key: string, signal: AbortSignal) {
-      const response = await api(model, signal, body, key);
+    /** Submits to a model endpoint from `recastModels`, such as /higgsfield/genjutsu/object-swap/v1.0. */
+    async submit(modelPath: string, body: GenerationInput, key: string, signal: AbortSignal) {
+      const response = await api(modelPath, signal, body, key);
       const id = response.request_id;
       if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
         throw new ProviderError('Higgsfield did not return a usable request ID.', { transient: true });

@@ -1,7 +1,7 @@
 import * as sqlite from 'node:sqlite';
 import { join } from 'node:path';
-import { activeStatuses } from '../shared/recast.ts';
-import type { JobDetail, JobStatus, JobSummary, VideoInfo } from '../shared/recast.ts';
+import { activeStatuses, defaultRecastModel } from '../shared/recast.ts';
+import type { JobDetail, JobStatus, JobSummary, RecastModel, VideoInfo } from '../shared/recast.ts';
 import type { GenerationInput } from './higgsfield.ts';
 import { activeImageStatuses } from '../shared/images.ts';
 import type { ImageDimensions, ImageJobStatus, ImageJobSummary } from '../shared/images.ts';
@@ -15,7 +15,9 @@ import { openContentCatalog } from './content-catalog.ts';
 
 export type StoredAsset = { name: string; file: string; contentType: string };
 
-export type Job = Omit<JobSummary, 'sourceName'> & {
+export type Job = Omit<JobSummary, 'sourceName' | 'model'> & {
+  /** Missing on jobs created before models could be chosen; those used Genjutsu Light. */
+  model?: RecastModel;
   prompt: string;
   source: StoredAsset;
   references: StoredAsset[];
@@ -154,7 +156,7 @@ export type JobStore = ReturnType<typeof openJobs>;
 
 export function summarize(job: Job): JobSummary {
   const { id, createdAt, status, resolution, sourceInfo, estimate } = job;
-  return { id, createdAt, status, resolution, sourceInfo, estimate, sourceName: job.source.name };
+  return { id, createdAt, status, model: job.model ?? defaultRecastModel, resolution, sourceInfo, estimate, sourceName: job.source.name };
 }
 
 export function describe(job: Job): JobDetail {

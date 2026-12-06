@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { defaultRecastModel, recastModels } from '../shared/recast.ts';
 import { createJobRunner, realTiming } from './job-runner.ts';
 import { ProviderError } from './higgsfield.ts';
 import type { Higgsfield } from './higgsfield.ts';
@@ -51,7 +52,7 @@ export function createWorker(
       job = store.update(job, 'submitting', { submitStartedAt: started, submitAttempts: attempt });
       let requestId: string;
       try {
-        requestId = await provider.submit(body, job.id, signal);
+        requestId = await provider.submit(recastModels[job.model ?? defaultRecastModel].path, body, job.id, signal);
       } catch (error) {
         signal.throwIfAborted();
         if (!(error instanceof ProviderError) || !error.transient) {

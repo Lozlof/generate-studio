@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { createApp } from '../src/server/app.ts';
+import { promisify } from 'node:util';
+import { findOnPath } from '../src/server/executables.ts';
+import { summarize } from '../src/server/jobs.ts';
 import { inspectVideo } from '../src/server/media.ts';
-import { aspectLabel, estimateCost, limits } from '../src/shared/recast.ts';
-import { finished, fixture, modelPath, providerFixture, providerId, providerOrigin, simulatedClock, testCredential } from './provider-fixture.ts';
+import { aspectLabel, estimateCost, limits, recastSourceIssue } from '../src/shared/recast.ts';
+import { finished, fixture, genjutsuPath, modelPath, providerFixture, providerId, providerOrigin, simulatedClock, testCredential } from './provider-fixture.ts';
 import { signIn, testPassword } from './auth-fixture.ts';
 import { uploadRef } from './upload-fixture.ts';
 
@@ -53,8 +57,16 @@ test('measures clip boundaries, AAC preroll, and display rotation', async () => 
   assert.deepEqual(await inspectVideo(fixture('vertical.mp4'), true), { seconds: 5, width: 480, height: 854 });
   assert.deepEqual(await inspectVideo(fixture('rotated.mp4'), true), { seconds: 4, width: 854, height: 480 });
   assert.equal((await inspectVideo(fixture('limit.mp4'), true)).seconds, 15);
-  await assert.rejects(inspectVideo(fixture('short.mp4'), true), /4 to 15 seconds/);
-  await assert.rejects(inspectVideo(fixture('long.mp4'), true), /4 to 15 seconds/);
+  const short = { seconds: 2, width: 480, height: 854 };
+  const long = { seconds: 16, width: 480, height: 854 };
+  assert.match(recastSourceIssue('genjutsu-light', short)!, /accepts 4–15 second clips/);
+  assert.match(recastSourceIssue('genjutsu', short)!, /accepts 4–30 second clips\. Shorten it in Trim\.$/);
+  assert.match(recastSourceIssue('genjutsu-light', long)!, /Shorten it in Trim, or choose Genjutsu \(up to 30 s\)/);
+  assert.equal(recastSourceIssue('genjutsu', long), undefined);
+  assert.equal(recastSourceIssue('genjutsu', { seconds: 30, width: 640, height: 640 }), undefined);
+  assert.match(recastSourceIssue('genjutsu', { seconds: 30.5, width: 640, height: 640 })!, /4–30 second/);
+  assert.match(recastSourceIssue('genjutsu', { seconds: 5, width: 360, height: 640 })!, /409,600 pixels per frame.*360×640/);
+  assert.equal(recastSourceIssue('genjutsu-light', { seconds: 5, width: 360, height: 640 }), undefined);
   assert.equal(aspectLabel({ seconds: 5, width: 480, height: 854 }), '9:16');
   assert.equal(estimateCost(5.2, 739), 4434);
 });
@@ -114,6 +126,7 @@ test('preserves payload and idempotency after a lost receipt and a broken downlo
   const detail = (await app.inject({ url, headers })).json();
   assert.equal(detail.status, 'ready');
   assert.equal(detail.requestId, providerId);
+  assert.equal(detail.model, 'genjutsu-light');
   assert.equal(detail.estimate, 3695);
   assert.equal(detail.output.info.width, 480);
   assert.equal(store.list().length, 1);
@@ -149,6 +162,53 @@ test('preserves payload and idempotency after a lost receipt and a broken downlo
   assert.equal(download.statusCode, 200);
   assert.match(download.headers['content-disposition'] as string, /^attachment/);
   assert.deepEqual(download.rawPayload, await readFile(fixture('vertical.mp4')));
+});
+
+test('submits Genjutsu jobs to their own endpoint with its limits and rates', async t => {
+  const upstream = providerFixture();
+  const { studio: { app, worker, store }, root } = await setup(t, upstream.transport);
+  const ffmpeg = await findOnPath('ffmpeg');
+  if (!ffmpeg) throw new Error('This test needs ffmpeg on the PATH.');
+  // A 360×640 clip, below Genjutsu's minimum frame size, and a 20 s clip, too long for Genjutsu Light.
+  const small = join(root, 'small.mp4');
+  const twenty = join(root, 'twenty.mp4');
+  await promisify(execFile)(ffmpeg, ['-v', 'error', '-i', fixture('vertical.mp4'), '-vf', 'scale=360:640', '-c:v', 'libx264', '-c:a', 'copy', small]);
+  await promisify(execFile)(ffmpeg, ['-v', 'error', '-stream_loop', '3', '-i', fixture('vertical.mp4'), '-c', 'copy', twenty]);
+  const submit = async (source: string, model?: unknown) => {
+    const form = await payload();
+    if (source !== 'vertical.mp4') form.payload.source = await uploadRef(app, headers, await readFile(source), 'clip.mp4');
+    const id = randomUUID();
+    const response = await app.inject({ method: 'PUT', url: '/api/jobs/' + id, ...form, payload: { ...form.payload, model } });
+    return { id, response };
+  };
+
+  const tooLong = await submit(twenty, 'genjutsu-light');
+  assert.equal(tooLong.response.statusCode, 400);
+  assert.match(tooLong.response.json().error, /choose Genjutsu/);
+  const tooSmall = await submit(small, 'genjutsu');
+  assert.equal(tooSmall.response.statusCode, 400);
+  assert.match(tooSmall.response.json().error, /409,600 pixels/);
+  const unknown = await submit('vertical.mp4', 'genjutsu-pro');
+  assert.equal(unknown.response.statusCode, 400);
+  assert.match(unknown.response.json().error, /supported model/);
+  assert.deepEqual(store.list(), []);
+
+  const { id, response } = await submit(twenty, 'genjutsu');
+  assert.equal(response.statusCode, 202, response.body);
+  await worker?.kick();
+  const detail = (await app.inject({ url: '/api/jobs/' + id, headers })).json();
+  assert.equal(detail.status, 'ready');
+  assert.equal(detail.model, 'genjutsu');
+  assert.equal(detail.estimate, estimateCost(detail.sourceInfo.seconds, 1540));
+  assert.ok(detail.sourceInfo.seconds > 19.9 && detail.sourceInfo.seconds < 20.2, String(detail.sourceInfo.seconds));
+  const submissions = upstream.calls.filter(call => call.url.startsWith(providerOrigin + '/higgsfield/'));
+  assert.deepEqual(submissions.map(call => call.url), [providerOrigin + genjutsuPath]);
+  assert.deepEqual(Object.keys(submissions[0].body as object).sort(), ['image_urls', 'prompt', 'resolution', 'video_url']);
+  assert.equal((await app.inject({ url: '/api/config', headers })).json().models.genjutsu.rates['1080p'], 8346);
+
+  // Jobs saved before models could be chosen have no model and were Genjutsu Light jobs.
+  const { model: _model, ...older } = store.get(id)!;
+  assert.equal(summarize(older).model, 'genjutsu-light');
 });
 
 test('replays the persisted submission after a restart before the receipt', async t => {

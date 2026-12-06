@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApp } from '../src/server/app.ts';
 import { signInPage, testPassword } from './auth-fixture.ts';
-import { fixture, providerFixture, testCredential } from './provider-fixture.ts';
+import { fixture, genjutsuPath, modelPath, providerFixture, providerOrigin, testCredential } from './provider-fixture.ts';
 
 test('recasts a local clip, downloads it, and finds it after restart', async ({ page }, info) => {
   const port = 3400 + info.workerIndex;
@@ -32,6 +32,8 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
     await page.getByLabel('Reference image files').setInputFiles(fixture('reference.png'));
     await expect(page.getByLabel('Prompt')).toHaveValue('');
     await page.getByLabel('Prompt').fill('Replace the colored shape with the reference.');
+    await expect(page.getByRole('radio', { name: /^Genjutsu Light/ })).toBeChecked();
+    await expect(page.getByText('Genjutsu Light / Object Swap', { exact: true })).toBeVisible();
     await expect(page.getByText('≈$0.37', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Generate video' }).click();
     await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
@@ -57,6 +59,27 @@ test('recasts a local clip, downloads it, and finds it after restart', async ({ 
     await page.getByRole('button', { name: /vertical\.mp4/ }).click();
     await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
     expect(upstream.intents.size).toBe(1);
+
+    // Switch to Genjutsu: its rates and endpoint apply, and the browser remembers the choice.
+    await page.getByRole('button', { name: 'New recast' }).click();
+    await page.getByLabel('Source video file').setInputFiles(fixture('vertical.mp4'));
+    await page.getByLabel('Reference image files').setInputFiles(fixture('reference.png'));
+    await expect(page.getByRole('radio', { name: /^Genjutsu Light/ })).toBeChecked();
+    await page.getByText('Genjutsu', { exact: true }).click();
+    await expect(page.getByRole('radio', { name: /^Genjutsu 4–30 s/ })).toBeChecked();
+    await expect(page.getByText('Genjutsu / Object Swap', { exact: true })).toBeVisible();
+    await expect(page.getByText('MP4 · 4–30 seconds · 16+ FPS')).toBeHidden();
+    await expect(page.getByText('≈$0.77', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Generate video' }).click();
+    await expect(page.getByRole('link', { name: 'Download', exact: true })).toBeVisible();
+    const details = page.getByLabel('Job details');
+    await expect(details.getByText('Genjutsu', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Job history' }).getByText(/Genjutsu · 480p · ≈\$0\.77/)).toBeVisible();
+    expect(upstream.calls.filter(call => call.url.startsWith(providerOrigin + '/higgsfield/')).map(call => new URL(call.url).pathname))
+      .toEqual([modelPath, genjutsuPath]);
+    await page.reload();
+    await expect(page.getByRole('radio', { name: /^Genjutsu 4–30 s/ })).toBeChecked();
+    await expect(page.getByText('MP4 · 4–30 seconds · 16+ FPS')).toBeVisible();
 
     await page.getByRole('link', { name: 'Generate Studio' }).click();
     await expect(page).toHaveURL(origin + '/');

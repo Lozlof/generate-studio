@@ -76,12 +76,10 @@ async function inspectMp4(path: string, use: 'recast-source' | 'recast-result' |
       throw new InputError('The MP4 has invalid duration or dimensions.');
     }
     if (use === 'recast-source') {
-      if (seconds < limits.minSeconds || seconds > limits.maxSeconds) {
-        throw new InputError('Choose a clip from 4 to 15 seconds. Trim longer clips before uploading.');
-      }
+      // Length and frame size depend on the model; see recastSourceIssue.
       const { averagePacketRate: fps } = await video.computePacketStats();
       if (!Number.isFinite(fps) || fps < limits.minSourceFps) {
-        throw new InputError('Genjutsu Light requires at least ' + limits.minSourceFps + ' FPS. Export the source at 24 or 30 FPS.');
+        throw new InputError('Recast needs at least ' + limits.minSourceFps + ' FPS. Export the source at 24 or 30 FPS.');
       }
     } else if (use === 'edit-source') {
       const issue = editDurationIssue(seconds);

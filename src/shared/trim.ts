@@ -1,4 +1,4 @@
-import { limits } from './recast.ts';
+import { limits, recastModels } from './recast.ts';
 import type { AssetLink, VideoInfo } from './recast.ts';
 import { editLimits } from './video-edit.ts';
 
@@ -45,7 +45,8 @@ export function trimRangeIssue(start: number, end: number, duration: number): st
 /** Which workspaces accept a clip of this length. */
 export function trimFits(seconds: number) {
   return {
-    recast: seconds >= limits.minSeconds && seconds <= limits.maxSeconds,
+    light: seconds >= limits.minSeconds && seconds <= recastModels['genjutsu-light'].maxSeconds,
+    genjutsu: seconds >= limits.minSeconds && seconds <= recastModels.genjutsu.maxSeconds,
     edit: seconds >= editLimits.minSeconds && seconds <= editLimits.maxSeconds,
   };
 }

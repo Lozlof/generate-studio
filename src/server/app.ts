@@ -4,7 +4,9 @@ import multipart from '@fastify/multipart';
 import staticFiles from '@fastify/static';
 import Fastify, { LogController } from 'fastify';
 import type { FastifyRequest } from 'fastify';
-import { estimateCost, isResolution, limits, listRates, resolutions } from '../shared/recast.ts';
+import {
+  defaultRecastModel, estimateCost, isRecastModel, isResolution, limits, recastModels, recastSourceIssue, resolutions,
+} from '../shared/recast.ts';
 import type { AppConfig } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
 import { openAuth, readSessionCookie, sessionCookie } from './auth.ts';
@@ -62,10 +64,13 @@ function serverCredential(value: string | undefined) {
 
 async function ingest(body: unknown, directory: string, uploads: Uploads) {
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
-  if (Object.keys(input).some(key => !['prompt', 'resolution', 'source', 'references'].includes(key))) {
+  if (Object.keys(input).some(key => !['prompt', 'resolution', 'source', 'references', 'model'].includes(key))) {
     throw new InputError('The Recast request contains an unexpected field.');
   }
   const { prompt, resolution, source, references } = input;
+  // A tab opened before models could be chosen sends no model; it used Genjutsu Light.
+  const model = input.model ?? defaultRecastModel;
+  if (!isRecastModel(model)) throw new InputError('Select a supported model.');
   if (source === undefined || !Array.isArray(references) || !references.length || resolution === undefined) {
     throw new InputError('Choose a source video, references, and an output resolution.');
   }
@@ -81,6 +86,8 @@ async function ingest(body: unknown, directory: string, uploads: Uploads) {
   await uploads.claim(sourceRef, join(directory, file), { maxBytes: limits.sourceBytes, tooLarge: 'Source video exceeds the file size limit.' });
   const stored: StoredAsset = { name: fileName(sourceRef.name, file), file, contentType: 'video/mp4' };
   const sourceInfo = await inspectVideo(join(directory, file), true);
+  const sourceIssue = recastSourceIssue(model, sourceInfo);
+  if (sourceIssue) throw new InputError(sourceIssue);
   const storedReferences: StoredAsset[] = [];
   for (const [index, ref] of referenceRefs.entries()) {
     const prefix = 'reference-' + (index + 1);
@@ -91,7 +98,7 @@ async function ingest(body: unknown, directory: string, uploads: Uploads) {
     await rename(temporary, join(directory, name));
     storedReferences.push({ name: fileName(ref.name, name), file: name, contentType });
   }
-  return { source: stored, sourceInfo, references: storedReferences, resolution, prompt: typeof prompt === 'string' ? prompt.trim() : '' };
+  return { source: stored, sourceInfo, references: storedReferences, model, resolution, prompt: typeof prompt === 'string' ? prompt.trim() : '' };
 }
 
 export async function createApp(options: Options) {
@@ -236,7 +243,7 @@ export async function createApp(options: Options) {
   content.registerRoutes(app);
 
   app.get('/api/config', (): AppConfig => ({
-    configured: Boolean(credential), limits, rates: listRates, resolutions,
+    configured: Boolean(credential), limits, models: recastModels, resolutions,
   }));
   app.get('/api/jobs', () => store.list().map(summarize));
 
@@ -264,7 +271,7 @@ export async function createApp(options: Options) {
       const input = await ingest(request.body, directory, uploads);
       return {
         ...input, id, createdAt: new Date().toISOString(), status: 'pending',
-        estimate: estimateCost(input.sourceInfo.seconds, listRates[input.resolution]),
+        estimate: estimateCost(input.sourceInfo.seconds, recastModels[input.model].rates[input.resolution]),
       };
     });
     void worker.kick();

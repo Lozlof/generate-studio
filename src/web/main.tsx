@@ -2,9 +2,10 @@ import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  activeStatuses, aspectLabel, estimateCost, imageTypes, limits, listRates, resolutions, statusLabels,
+  activeStatuses, aspectLabel, defaultRecastModel, estimateCost, imageTypes, isRecastModel, limits, recastModelIds, recastModels,
+  recastSourceIssue, resolutions, statusLabels,
 } from '../shared/recast.ts';
-import type { AppConfig, JobDetail, JobStatus, JobSummary, Resolution, VideoInfo } from '../shared/recast.ts';
+import type { AppConfig, JobDetail, JobStatus, JobSummary, RecastModel, Resolution, VideoInfo } from '../shared/recast.ts';
 import { studioTools } from '../shared/studio-tools.ts';
 import type { ToolPath } from '../shared/studio-tools.ts';
 import { ContentPage } from './content-page.tsx';
@@ -19,6 +20,18 @@ import './studio.css';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const money = (estimate: number) => dollars.format(estimate / 10_000);
+const rateFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4 });
+const modelKey = 'recast-model';
+
+/** The model chosen last time in this browser, or Genjutsu Light. */
+function savedModel(): RecastModel {
+  try {
+    const value = localStorage.getItem(modelKey);
+    return isRecastModel(value) ? value : defaultRecastModel;
+  } catch {
+    return defaultRecastModel;
+  }
+}
 
 function Status({ value }: { value: JobStatus }) {
   return <JobBadge status={value} label={statusLabels[value]} />;
@@ -33,6 +46,7 @@ function RecastStudio() {
   const [referenceIssue, setReferenceIssue] = useState('');
   const [prompt, setPrompt] = useState('');
   const [resolution, setResolution] = useState<Resolution>('480p');
+  const [model, setModel] = useState<RecastModel>(savedModel);
   const [actionIssue, setActionIssue] = useState('');
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState<number>();
@@ -45,15 +59,26 @@ function RecastStudio() {
 
   const watchingJob = selected !== undefined;
   const clip = source[0];
-  const durationIssue = sourceInfo && (sourceInfo.seconds < limits.minSeconds || sourceInfo.seconds > limits.maxSeconds)
-    ? 'Choose a 4–15 second clip. Trim longer clips before uploading.' : '';
+  const models = config?.models ?? recastModels;
+  const durationIssue = sourceInfo ? recastSourceIssue(model, sourceInfo) ?? '' : '';
   const estimated = sourceInfo && !durationIssue
-    ? estimateCost(sourceInfo.seconds, (config?.rates ?? listRates)[resolution]) : undefined;
+    ? estimateCost(sourceInfo.seconds, models[model].rates[resolution]) : undefined;
+  const shownModel = watchingJob ? selectedJob?.model : model;
   const willGenerate = config?.configured && clip && sourceInfo && !sourceIssue && !durationIssue && references.length > 0;
 
   function editDraft() {
     draftId.current = undefined;
     setActionIssue('');
+  }
+
+  function chooseModel(next: RecastModel) {
+    editDraft();
+    setModel(next);
+    try {
+      localStorage.setItem(modelKey, next);
+    } catch {
+      // Private browsing can refuse storage; the choice still applies to this page.
+    }
   }
 
   function chooseSource(event: ChangeEvent<HTMLInputElement>) {
@@ -103,7 +128,7 @@ function RecastStudio() {
       try {
         detail = await api<JobDetail>('jobs/' + id, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt, resolution, source, references: referenceUploads }),
+          body: JSON.stringify({ model, prompt, resolution, source, references: referenceUploads }),
         });
       } catch (error) {
         const existing = await api<JobDetail>('jobs/' + id).catch(() => undefined);
@@ -157,7 +182,7 @@ function RecastStudio() {
       <main className="shell">
         <div className="workspace-heading">
           <div><h1>Recast</h1><p>Replace a character or object in an existing clip.</p></div>
-          <span className="model-label">Genjutsu Light <span aria-hidden="true">/</span> Object Swap</span>
+          <span className="model-label">{shownModel ? recastModels[shownModel].name : 'Genjutsu'} <span aria-hidden="true">/</span> Object Swap</span>
         </div>
         {networkIssue && <p className="banner" role="alert">{networkIssue}</p>}
         <div className="workspace">
@@ -177,7 +202,7 @@ function RecastStudio() {
                         onError={() => { setSourceInfo(undefined); setSourceIssue('Could not preview this clip. Export it as an H.264 MP4.'); }} />
                     : <Placeholder kind="source" action={!watchingJob && <button type="button" className="button" disabled={sending}
                         onClick={() => sourceInput.current?.click()}>Choose video</button>}>
-                        {watchingJob ? 'Loading source…' : 'MP4 · 4–15 seconds · ' + limits.minSourceFps + '+ FPS'}
+                        {watchingJob ? 'Loading source…' : `MP4 · ${limits.minSeconds}–${models[model].maxSeconds} seconds · ${limits.minSourceFps}+ FPS`}
                       </Placeholder>}
                 <input hidden type="file" aria-label="Source video file" ref={sourceInput} accept="video/mp4,.mp4" onChange={chooseSource} />
               </VideoCard>
@@ -195,7 +220,7 @@ function RecastStudio() {
 
             <JobHistory title="Job history" empty="Your generations will appear here." jobs={jobs} selected={selected}
               busy={sending} activeStatuses={activeStatuses} statusLabels={statusLabels} jobName={job => job.sourceName}
-              jobEstimate={job => <>{job.resolution} <span aria-hidden="true">·</span> ≈{money(job.estimate)}</>}
+              jobEstimate={job => <>{recastModels[job.model].short} <span aria-hidden="true">·</span> {job.resolution} <span aria-hidden="true">·</span> ≈{money(job.estimate)}</>}
               onDelete={deleteJobs} onSelect={id => { select(id); setActionIssue(''); }} />
           </div>
 
@@ -208,6 +233,7 @@ function RecastStudio() {
                 </div></div>
                 <div className="field"><h3>Prompt</h3><p className="saved-prompt">{selectedJob.prompt || 'No prompt'}</p></div>
                 <dl className="run-details">
+                  <div><dt>Model</dt><dd>{recastModels[selectedJob.model].name}</dd></div>
                   <div><dt>Output resolution</dt><dd>{selectedJob.resolution}</dd></div>
                   <div><dt>Estimated cost</dt><dd>≈{money(selectedJob.estimate)}</dd></div>
                 </dl>
@@ -220,6 +246,20 @@ function RecastStudio() {
             ) : <div className="inspector-body"><h2>Generation</h2><p className="hint">Loading job details…</p></div> : (
               <form className="inspector-body" onSubmit={generate}>
                 <h2>Configure swap</h2>
+                <fieldset className="field">
+                  <legend>Model</legend>
+                  <div className="model-options">{recastModelIds.map(option => (
+                    <label key={option}>
+                      <input type="radio" name="model" value={option} checked={model === option} disabled={sending}
+                        onChange={() => chooseModel(option)} />
+                      <span>
+                        <strong>{models[option].name}</strong>
+                        <small>{models[option].summary}</small>
+                        <small>{rateFormat.format(models[option].rates[resolution] / 10_000)}/s at {resolution}</small>
+                      </span>
+                    </label>
+                  ))}</div>
+                </fieldset>
                 <div className="field">
                   <div className="field-heading"><h3>References</h3><span>{references.length} / 8</span></div>
                   <p className="hint">Add images of the replacement character or object.</p>
