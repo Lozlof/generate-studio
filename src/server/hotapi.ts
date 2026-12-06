@@ -1,5 +1,6 @@
 import { openAsBlob } from 'node:fs';
 import { basename } from 'node:path';
+import { http1Fetch } from './http1-fetch.ts';
 import { mediaUrl as checkedUrl, networkReason, oneLine, ProviderError, retryDelay } from './provider.ts';
 import type { ProviderStatus, RecastBody, RecastProvider } from './provider.ts';
 
@@ -53,7 +54,8 @@ async function httpError(response: Response) {
   });
 }
 
-export function createHotApi(key: string, transport: typeof fetch = fetch): RecastProvider {
+/** The default transport is HTTP/1.1: see `http1Fetch` for why HotAPI avoids Node's HTTP/2 fetch. */
+export function createHotApi(key: string, transport: typeof fetch = http1Fetch): RecastProvider {
   async function send(url: string, init: RequestInit, signal: AbortSignal, timeout: number) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
     let response: Response;
